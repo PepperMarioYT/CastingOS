@@ -89,7 +89,7 @@ install)
     eligible "$disk" && [ "$(identity "$disk")" = "$token" ] || fail "The selected drive changed."
     dev="/dev/$disk"
     say "Preparing the selected drive..."
-    printf 'label: dos\nunit: sectors\n\nstart=2048,size=786432,type=ef,bootable\nstart=788480,type=83\n' |
+    printf 'label: dos\nunit: sectors\n\nstart=2048,size=1572864,type=ef,bootable\nstart=1574912,type=83\n' |
         /sbin/sfdisk --wipe always --wipe-partitions always "$dev" > "$base/install.log" 2>&1 ||
         fail "Could not prepare the drive. The drive may need reinstalling."
     blockdev --rereadpt "$dev" >> "$base/install.log" 2>&1 || true
@@ -104,17 +104,21 @@ install)
     /sbin/mke2fs -q -F -t ext4 -L CASTING_STATE -U "$uuid" "$p2" >> "$base/install.log" 2>&1 || fail "Could not prepare media storage."
     mount -t vfat -o nosuid,nodev,iocharset=utf8,codepage=437 "$p1" "$base/boot" || fail "Could not open boot storage."
     mount -t ext4 -o nosuid,nodev,noexec "$p2" "$base/data" || fail "Could not open media storage."
-    mkdir -p "$base/boot/boot/grub" "$base/boot/EFI/BOOT" "$base/data/media" "$base/data/settings" "$base/data/wifi"
+    mkdir -p "$base/boot/boot/slots/A" "$base/boot/boot/grub" "$base/boot/EFI/BOOT" "$base/data/media" "$base/data/settings" "$base/data/wifi"
     chmod 700 "$base/data/settings" "$base/data/wifi"
     printf '%s\n' "$uuid" > "$base/data/casting-state.marker"
     say "Copying Casting OS..."
-    cp "$base/source/boot/vmlinuz" "$base/source/boot/initramfs.cpio.gz" "$base/boot/boot/" ||
+    cp "$base/source/boot/vmlinuz" "$base/source/boot/initramfs.cpio.gz" "$base/source/boot/release" "$base/boot/boot/slots/A/" ||
         fail "Could not copy system files."
     cp "$base/source/boot/grub/ascii.pf2" "$base/source/boot/grub/splash.png" "$base/boot/boot/grub/" ||
         fail "Could not copy boot artwork."
     cp "$base/source/boot/install-grub/BOOTX64.EFI" "$base/boot/EFI/BOOT/BOOTX64.EFI" ||
         fail "Could not copy UEFI startup files."
-    printf 'Casting OS installed\n' > "$base/boot/casting-installed.marker"
+    printf '%s\n' "$uuid" > "$base/boot/casting-installed.marker"
+    touch "$base/boot/boot/slots/A/ready"
+    grub-editenv "$base/boot/boot/grub/grubenv" create &&
+        grub-editenv "$base/boot/boot/grub/grubenv" set active_slot=A next_slot= ||
+        fail "Could not prepare the update boot slots."
     sed "s/@STATE_UUID@/$uuid/g" "$base/source/boot/install-grub/installed.cfg" > "$base/boot/boot/grub/grub.cfg"
     say "Configuring startup..."
     cp "$base/source/boot/install-grub/boot.img" "$base/source/boot/install-grub/core.img" "$base/boot/boot/grub/" ||

@@ -22,11 +22,18 @@ or a feature-complete/stable release.
   returning to KVMCast. Snapshot is RAM-only.
 - Experimental RTL8821AU driver stays opt-in; native driver remains default.
 
+- Signed sequential Update ZIPs and installed-only A/B boot slots,
+  user-confirmed updates, resumable chains and rollback on restart
+  (see UPDATE-PROTOCOL.md). Production key/catalog and hardware testing
+  are pending. Fresh installation required for earlier Alpha layouts.
+
 ## Tested
-The 178.6 MiB Beta 1 ISO built with the matched experimental module.
+The pre-updater Beta ISO was tested with the matched experimental module.
+The updater development ISO was tested with a temporary verification key
+and without the experimental module; this is not a release ISO.
 See TEST-RESULTS.md. Physical HP Pavilion testing remains necessary.
 
 ## Deferred
 KVMCast ad-hoc and Wi-Fi Direct transports; local video playback; full
-localization; signed automatic updates/rollback; storage/recovery and
+localization; production release signing/upgrade validation; storage/recovery and
 accessibility expansion; full remote/input-hotplug and hardware validation.

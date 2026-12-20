@@ -160,7 +160,13 @@ def main():
     ap.add_argument("--without-experimental-driver",action="store_true",help="Build without the optional experimental driver")
     ap.add_argument("--installer-root",type=Path,required=True,help="Extracted Debian installer tool packages")
     ap.add_argument("--output",type=Path,default=PROJECT/"build")
+    ap.add_argument("--release-sequence",type=int,default=1)
+    ap.add_argument("--release-name",default="0.7-beta1")
+    ap.add_argument("--update-public-key",type=Path,help="Release Ed25519 PUBLIC key (never a private key)")
     a=ap.parse_args()
+    import re
+    if not 1<=a.release_sequence<=999999 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,47}",a.release_name):
+        ap.error("Invalid release identity")
     if a.without_experimental_driver and (a.experimental_driver or a.experimental_driver_source):ap.error("Cannot combine --without-experimental-driver with explicit driver assets")
     if not a.without_experimental_driver and not a.experimental_driver and not a.experimental_driver_source:
         local=PROJECT/"experimental-driver"
@@ -176,7 +182,7 @@ def main():
     root=out/"rootfs";tree=out/"iso-root";clear(root);clear(tree)
     for d in ("bin","sbin","usr/bin","usr/sbin","etc","proc","sys","dev","run","tmp","root","lib64"): (root/d).mkdir(parents=True,exist_ok=True)
     shutil.copyfile(a.busybox,root/"bin/busybox");(root/"bin/busybox").chmod(0o755)
-    for app in ["sh","mount","umount","modprobe","mdev","ip","udhcpc","grep","cat","sleep","poweroff","reboot","dmesg","ls","echo","sync","ifconfig","uname","free","ps","openvt","chvt","setsid","cttyhack","stty","clear","ash","lsmod","rmmod","modinfo","ping","route","netstat","nslookup","head","tail","wc","sed","awk","sort","cut","tr","find","readlink","chmod","mkdir","rm","kill","killall","vi","less","more","tty","which","env","id","date","basename","printf","test","od","rmdir","timeout","udhcpd","dirname","blockdev","findfs","sha256sum","cp","mv","touch","df","cmp","dd","stat"]:
+    for app in ["sh","mount","umount","modprobe","mdev","ip","udhcpc","grep","cat","sleep","poweroff","reboot","dmesg","ls","echo","sync","ifconfig","uname","free","ps","openvt","chvt","setsid","cttyhack","stty","clear","ash","lsmod","rmmod","modinfo","ping","route","netstat","nslookup","head","tail","wc","sed","awk","sort","cut","tr","find","readlink","chmod","mkdir","rm","kill","killall","vi","less","more","tty","which","env","id","date","basename","printf","test","od","rmdir","timeout","udhcpd","dirname","blockdev","findfs","sha256sum","cp","mv","touch","df","cmp","dd","stat","unzip"]:
         (root/"bin"/app).symlink_to("busybox")
     write(root/"etc/passwd","root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/nonexistent:/bin/false\n")
     write(root/"etc/group","root:x:0:\naudio:x:29:\nnogroup:x:65534:\n")
@@ -184,7 +190,7 @@ def main():
     (root/"sbin/modprobe").symlink_to("../bin/busybox")
     shutil.copy2(PROJECT/"rootfs/init",root/"init");shutil.copy2(PROJECT/"rootfs/udhcpc.script",root/"etc/udhcpc.script")
     shutil.copy2(PROJECT/"rootfs/terminal",root/"bin/terminal")
-    for script in ("wifi-event","wifi-hotplug","wifi-rescan","wfd-dhcp","diagnostic-export","wfd-experimental","casting-install","casting-state"):
+    for script in ("wifi-event","wifi-hotplug","wifi-rescan","wfd-dhcp","diagnostic-export","wfd-experimental","casting-install","casting-state","casting-update","update-engine"):
         shutil.copy2(PROJECT/"rootfs"/script,root/"bin"/script)
     shutil.copy2(PROJECT/"rootfs/mdev.conf",root/"etc/mdev.conf")
     if a.wifi_root:
@@ -204,6 +210,9 @@ def main():
     bundle_wfd(PROJECT,root)
     from debug_bundle import bundle as bundle_debug
     bundle_debug(PROJECT,root)
+    from update_bundle import bundle as bundle_update
+    bundle_update(PROJECT,root,a.grub_dir.resolve(),a.update_public_key)
+    write(root/"etc/casting-release",f"{a.release_sequence} {a.release_name}\n")
     from install_bundle import bundle as bundle_install
     bundle_install(PROJECT,root,a.installer_root.resolve(),a.grub_dir.resolve())
     # IANA rules, country names, and representative city entries; no network needed.
@@ -217,9 +226,10 @@ def main():
     if a.experimental_driver:experimental_driver(a.experimental_driver,a.experimental_driver_source,root,a.modules.name)
     else:print("Experimental driver not bundled: modal displays the prerequisite without changing drivers.",flush=True)
     archive=out/"initramfs.cpio.gz";newc(root,archive)
+    write(out/"release",f"{a.release_sequence} {a.release_name}\n")
     shutil.copyfile(a.kernel,out/"vmlinuz")
     (tree/"boot/grub/i386-pc").mkdir(parents=True)
-    shutil.copyfile(archive,tree/"boot/initramfs.cpio.gz");shutil.copyfile(a.kernel,tree/"boot/vmlinuz")
+    shutil.copyfile(archive,tree/"boot/initramfs.cpio.gz");shutil.copyfile(a.kernel,tree/"boot/vmlinuz");shutil.copyfile(out/"release",tree/"boot/release")
     write(tree/"casting-os.marker","Casting OS\n")
     (tree/"doc").mkdir()
     for doc in ("README.md","THIRD_PARTY.md","LICENSE-PLAN.md","WIFI-PACKAGES.txt","KERNEL-PACKAGES.txt","MEDIA-DEPENDENCIES.txt","WFD-DEPENDENCIES.txt","DEBUG-DEPENDENCIES.txt","DEBUG-MODE.md","EXPERIMENTAL-DRIVER.md","MIRACAST.md","ALPHA-NOTES.md","BETA-NOTES.md","RELEASE-PLAN-0.7.md"):
@@ -244,7 +254,7 @@ if loadfont $prefix/ascii.pf2; then
     background_image $prefix/splash.png
 fi
 set gfxpayload=keep
-menuentry "Casting OS 0.7 Beta 1 (live)" {
+menuentry "Casting OS (live)" {
     linux /boot/vmlinuz rootfstype=ramfs quiet loglevel=3 console=ttyS0,115200 console=tty0 vt.global_cursor_default=0
     initrd /boot/initramfs.cpio.gz
 }
@@ -263,7 +273,7 @@ set prefix=($root)/boot/grub
 configfile $prefix/grub.cfg
 ''')
     grub=tool("grub-mkimage")
-    common=["normal","linux","configfile","search","search_fs_file","iso9660","fat","part_gpt","part_msdos","all_video","echo","test","terminal","gfxterm","gfxterm_background","png","font","reboot","halt"]
+    common=["normal","linux","configfile","search","search_fs_file","iso9660","fat","part_gpt","part_msdos","all_video","echo","test","terminal","gfxterm","gfxterm_background","png","font","reboot","halt","loadenv"]
     for plat in ("i386-pc","x86_64-efi"):
         if not (a.grub_dir/plat).is_dir():raise SystemExit(f"Missing GRUB platform {plat}")
     run(grub,"-d",a.grub_dir/"i386-pc","-O","i386-pc-eltorito","-p","/boot/grub","-c",early,"-o",tree/"boot/grub/i386-pc/eltorito.img","biosdisk",*common)
@@ -273,9 +283,54 @@ configfile $prefix/grub.cfg
     shutil.copy2(a.grub_dir/"i386-pc/boot.img",installgrub/"boot.img")
     run(grub,"-d",a.grub_dir/"i386-pc","-O","i386-pc","-p","/boot/grub","-c",iearly,"-o",installgrub/"core.img","biosdisk",*common)
     run(grub,"-d",a.grub_dir/"x86_64-efi","-O","x86_64-efi","-p","/boot/grub","-c",iearly,"-o",installgrub/"BOOTX64.EFI",*common)
-    cfg=(tree/"boot/grub/grub.cfg").read_text().replace("Casting OS 0.7 Beta 1 (live)","Casting OS 0.7 Beta 1").replace("rootfstype=ramfs","rootfstype=ramfs casting.installed=1 casting.state=@STATE_UUID@").replace("Loading live system into RAM","Loading Casting OS")
+    # A trial is consumed before starting its kernel. A failed boot therefore
+    # selects the known-good active slot on the next restart.
+    cfg="""set timeout_style=hidden
+set timeout=2
+set active_slot=A
+set next_slot=
+if [ -f $prefix/grubenv ]; then load_env -f $prefix/grubenv; fi
+if [ "$active_slot" = B ]; then
+    set default=slot-b
+else
+    set default=slot-a
+fi
+if [ ! -f /boot/slots/A/ready ]; then set default=slot-b; fi
+if [ ! -f /boot/slots/B/ready ]; then set default=slot-a; fi
+set trial_slot=
+if [ "$next_slot" = A -o "$next_slot" = B ]; then
+    set trial_slot=$next_slot
+    set next_slot=
+    if save_env -f $prefix/grubenv next_slot; then
+        if [ "$trial_slot" = A -a -f /boot/slots/A/ready ]; then set default=trial-a; fi
+        if [ "$trial_slot" = B -a -f /boot/slots/B/ready ]; then set default=trial-b; fi
+    else
+        set trial_slot=
+    fi
+fi
+insmod all_video
+set gfxmode=1024x768,800x600,auto
+if loadfont $prefix/ascii.pf2; then
+    terminal_output gfxterm
+    background_image $prefix/splash.png
+fi
+set gfxpayload=keep
+"""
+    for slot in ("A","B"):
+        lower=slot.lower()
+        for role in ("slot","trial","safe"):
+            flag=" casting.trial=1" if role=="trial" else " casting.safe=1" if role=="safe" else ""
+            title=f"Casting OS (slot {slot})" if role=="slot" else f"Casting OS ({role} {slot})"
+            cfg+=f'if [ -f /boot/slots/{slot}/ready ]; then\n'
+            if role=="trial":cfg+=f'if [ "$trial_slot" = {slot} ]; then\n'
+            cfg+=f'menuentry "{title}" --id {role}-{lower} {{\n'
+            if role=="safe":cfg+='    terminal_output console\n    set gfxpayload=text\n'
+            cfg+=f'    linux /boot/slots/{slot}/vmlinuz rootfstype=ramfs quiet loglevel=3 casting.installed=1 casting.state=@STATE_UUID@ casting.slot={slot}{flag} console=ttyS0,115200 console=tty0 vt.global_cursor_default=0\n'
+            cfg+=f'    initrd /boot/slots/{slot}/initramfs.cpio.gz\n}}\n'
+            if role=="trial":cfg+='fi\n'
+            cfg+='fi\n'
     write(installgrub/"installed.cfg",cfg)
-    paths=["boot/vmlinuz","boot/initramfs.cpio.gz","boot/grub/ascii.pf2","boot/grub/splash.png",*[f"boot/install-grub/{n}" for n in ("boot.img","core.img","BOOTX64.EFI","installed.cfg")]]
+    paths=["boot/vmlinuz","boot/initramfs.cpio.gz","boot/release","boot/grub/ascii.pf2","boot/grub/splash.png",*[f"boot/install-grub/{n}" for n in ("boot.img","core.img","BOOTX64.EFI","installed.cfg")]]
     write(tree/"boot/install-payload.sha256","".join(f"{hashlib.sha256((tree/n).read_bytes()).hexdigest()}  {n}\n" for n in paths))
     efi=out/"BOOTX64.EFI"
     run(grub,"-d",a.grub_dir/"x86_64-efi","-O","x86_64-efi","-p","/boot/grub","-c",early,"-o",efi,*common)
@@ -284,7 +339,7 @@ configfile $prefix/grub.cfg
     run(tool("mformat"),"-i",img,"::")
     run(tool("mmd"),"-i",img,"::/EFI","::/EFI/BOOT")
     run(tool("mcopy"),"-i",img,efi,"::/EFI/BOOT/BOOTX64.EFI")
-    iso=out/"CastingOS-0.7-beta1-x86_64.iso"
+    iso=out/f"CastingOS-{a.release_name}-x86_64.iso"
     run(tool("xorriso"),"-as","mkisofs","-R","-J","-V","CASTING_OS","-o",iso,
         "--grub2-mbr",a.grub_dir/"i386-pc/boot_hybrid.img","-partition_offset","16",
         "-append_partition","2","0xef",img,"-appended_part_as_gpt",

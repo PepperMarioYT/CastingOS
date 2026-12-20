@@ -24,3 +24,7 @@ __pycache__/
 id_rsa*
 id_ed25519*
 .DS_Store
+
+# Dedicated local signing keys must never be committed.
+casting-os-release
+/updates/*.private

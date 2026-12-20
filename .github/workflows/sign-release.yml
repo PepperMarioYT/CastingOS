@@ -1,0 +1,77 @@
+name: Sign a Casting OS release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing draft release tag (v0.7-beta1 for first release)
+        required: true
+        type: string
+      previous_tag:
+        description: Previous published release tag (empty for sequence 1)
+        required: false
+        type: string
+
+permissions:
+  contents: write
+concurrency:
+  group: casting-os-release-signing
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - name: Fetch reviewed source and exact draft boot payload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          PREVIOUS_TAG: ${{ inputs.previous_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[A-Za-z0-9][A-Za-z0-9._-]{0,47}$ ]]
+          [[ -z "$PREVIOUS_TAG" || "$PREVIOUS_TAG" =~ ^v[A-Za-z0-9][A-Za-z0-9._-]{0,47}$ ]]
+          git init source
+          git -C source remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git -C source fetch --depth=1 origin "$GITHUB_SHA"
+          git -C source checkout --detach FETCH_HEAD
+          test -s source/updates/release.pub
+          [[ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" == true ]]
+          mkdir -p new old
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern CastingOS-boot-payload.zip --dir new
+          if [[ -n "$PREVIOUS_TAG" ]]; then
+            [[ "$(gh release view "$PREVIOUS_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" == false ]]
+            gh release download "$PREVIOUS_TAG" --repo "$GITHUB_REPOSITORY" --pattern CastingOS-boot-payload.zip --dir old
+            test -s source/updates/catalog.txt
+            test -s source/updates/catalog.txt.sig
+          fi
+      - name: Sign the update and catalog (never publish automatically)
+        shell: bash
+        env:
+          CASTING_OS_SIGNING_KEY: ${{ secrets.CASTING_OS_SIGNING_KEY }}
+          TAG: ${{ inputs.tag }}
+          PREVIOUS_TAG: ${{ inputs.previous_tag }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$CASTING_OS_SIGNING_KEY"
+          key="$(mktemp)"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$CASTING_OS_SIGNING_KEY" > "$key"
+          unset CASTING_OS_SIGNING_KEY
+          options=()
+          if [[ -n "$PREVIOUS_TAG" ]]; then
+            options=(--previous-tag "$PREVIOUS_TAG" --old old/CastingOS-boot-payload.zip --catalog source/updates/catalog.txt)
+          fi
+          python3 source/scripts/release_sign.py sign --tag "$TAG" --new new/CastingOS-boot-payload.zip --key "$key" --pub source/updates/release.pub --out signed "${options[@]}"
+      - name: Attach signed assets to draft only
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" == true ]]
+          gh release upload "$TAG" signed/* --repo "$GITHUB_REPOSITORY"

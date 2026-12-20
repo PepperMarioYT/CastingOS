@@ -48,3 +48,7 @@ preview: build/tests/casting-ui
 test-beta: test
 	python3 tests/test_share.py
 	python3 tests/test_photo.py
+
+.PHONY: test-updates
+test-updates: test-beta
+	python3 tests/test_updates.py

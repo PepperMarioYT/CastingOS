@@ -1,0 +1,216 @@
+#!/bin/sh
+# Installed-only signed updater. A/B boot slots; never writes a raw device.
+set -eu
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin LC_ALL=C
+umask 077
+RUN=/run/casting-update
+STORE=/run/casting-state/updates
+BOOT=$RUN/boot
+UPDATE_SIGNERS=/etc/casting-update-signers
+CATALOG=https://raw.githubusercontent.com/PepperMarioYT/CastingOS/main/updates/catalog.txt
+ASSETS=https://github.com/PepperMarioYT/CastingOS/releases/download
+mkdir -p "$RUN"
+. /bin/update-engine
+phase=idle;percent=0;step=0;total=0;label=;mounted=0
+status(){
+    printf '%s|%s|%s|%s|%s\n%s\n' "$1" "$percent" "$step" "$total" "$label" "$2" > "$RUN/status.tmp"
+    mv "$RUN/status.tmp" "$RUN/status"
+}
+stop_chain(){ rm -f "$STORE/resume"; sync; }
+fail(){
+    if [ "${action:-}" = start ] || [ "${action:-}" = continue ]; then stop_chain; rm -rf "$STORE/work"; fi
+    status error "$*"; exit 1
+}
+cleanup(){
+    if [ "$mounted" = 1 ]; then umount "$BOOT" 2>/dev/null || true; fi
+    rmdir "$RUN/lock" 2>/dev/null || true
+}
+mkdir "$RUN/lock" 2>/dev/null || exit 1
+trap cleanup EXIT
+trap 'fail "Update interrupted. Your previous system is still available."' INT TERM HUP
+action=${1:-check}
+[ "$#" = 1 ] || fail "Invalid update request."
+[ -e /run/casting-installed ] && [ -f /run/casting-state/casting-state.marker ] || fail "Updates require an installed system."
+[ -f /etc/casting-release ] || fail "This installation cannot update automatically."
+read -r current current_label < /etc/casting-release
+case "$current" in ''|*[!0-9]*) fail "Invalid system version.";; esac
+uuid=;slot=;trial=0
+for arg in $(cat /proc/cmdline); do
+    case "$arg" in casting.state=*) uuid=${arg#casting.state=};; casting.slot=*) slot=${arg#casting.slot=};; casting.trial=1) trial=1;; esac
+done
+case "$slot" in A|B) ;; *) fail "This installation does not have update slots.";; esac
+[ "$(cat /run/casting-state/casting-state.marker)" = "$uuid" ] || fail "Installed storage does not match."
+mkdir -p "$STORE"
+mount_boot(){
+    [ "$mounted" = 0 ] || return 0
+    state_dev=$(findfs "UUID=$uuid" 2>/dev/null) || return 1
+    [ -b "$state_dev" ] || return 1
+    p=$(readlink -f "/sys/class/block/${state_dev##*/}") || return 1
+    [ "$(cat "$p/partition" 2>/dev/null)" = 2 ] || return 1
+    mm=$(cat "$p/dev")
+    awk -v dev="$mm" '$3==dev && $5=="/run/casting-state"{ok=1} END{exit !ok}' /proc/self/mountinfo || return 1
+    parent=$(dirname "$p")
+    bootdev=
+    for candidate in "$parent"/*; do
+        [ "$(cat "$candidate/partition" 2>/dev/null || true)" = 1 ] || continue
+        bootdev="/dev/${candidate##*/}"
+    done
+    [ -b "$bootdev" ] || return 1
+    mkdir -p "$BOOT"
+    mount -t vfat -o nosuid,nodev,noexec,iocharset=utf8,codepage=437 "$bootdev" "$BOOT" || return 1
+    mounted=1
+    [ "$(cat "$BOOT/casting-installed.marker" 2>/dev/null)" = "$uuid" ] &&
+        [ -f "$BOOT/boot/grub/grubenv" ] &&
+        [ -f "$BOOT/boot/slots/$slot/ready" ] &&
+        [ "$(cat "$BOOT/boot/slots/$slot/release")" = "$current $current_label" ]
+}
+env_file(){ printf '%s\n' "$BOOT/boot/grub/grubenv"; }
+get_active(){ grub-editenv "$(env_file)" list | sed -n 's/^active_slot=//p'; }
+set_env(){
+    env=$(env_file)
+    cp "$env" "$env.new" && grub-editenv "$env.new" set "active_slot=$1" "next_slot=$2" &&
+        sync && mv "$env.new" "$env" && sync
+}
+download(){
+    # Only fixed HTTPS endpoints and signed, validated release names are used.
+    # No user-supplied command, URL, or certificate bypass.
+    curl --proto '=https' --proto-redir '=https' --location --fail --silent --show-error \
+        --connect-timeout 10 --max-time "$4" --max-filesize "$3" -o "$2" "$1" > "$RUN/download.log" 2>&1 &&
+        [ "$(wc -c < "$2" | tr -d ' ')" -le "$3" ]
+}
+check_key(){ [ -s "$UPDATE_SIGNERS" ] || fail "Updates are unavailable until a release signing key is configured."; }
+check_catalog(){
+    check_key
+    status checking "Checking for updates..."
+    download "$CATALOG" "$RUN/catalog.txt" 65536 25 &&
+        download "$CATALOG.sig" "$RUN/catalog.txt.sig" 8192 25 ||
+        fail "Could not reach the update service. Check your connection."
+    update_catalog_plan "$RUN/catalog.txt" "$current" "$current_label" "$RUN/plan" ||
+        fail "The update list could not be verified."
+    total=$(wc -l < "$RUN/plan" | tr -d ' ')
+    if [ "$total" = 0 ]; then status current "Casting OS is up to date."; else
+        label=$(tail -1 "$RUN/plan" | cut -d' ' -f4)
+        status available "Updates available. Enter to install in order."
+    fi
+}
+resume_plan(){
+    # The signed catalog is frozen at confirmation; do not silently install
+    # later releases which appeared while the device was restarting.
+    check_key
+    [ -f "$STORE/resume" ] && [ -f "$STORE/catalog.txt" ] || fail "No update sequence to resume."
+    read -r beginning target < "$STORE/resume"
+    case "$beginning:$target" in *[!0-9:]*|:*|*:) fail "Invalid update sequence.";; esac
+    [ "$beginning" -le "$current" ] && [ "$target" -ge "$current" ] && [ "$target" -gt "$beginning" ] || fail "Invalid update sequence."
+    total=$((target-beginning))
+    [ "$total" -le 64 ] || fail "Update sequence too long."
+    step=$((current-beginning+1));percent=$(((step-1)*100/total))
+    if [ "$current" = "$target" ]; then
+        stop_chain;step=$total;percent=100;label=$current_label;status complete "Casting OS is up to date.";exit 0
+    fi
+    update_catalog_plan "$STORE/catalog.txt" "$current" "$current_label" "$RUN/plan" ||
+        fail "The saved update list could not be verified."
+    [ "$(wc -l < "$RUN/plan" | tr -d ' ')" = "$((target-current))" ] || fail "Update chain is incomplete."
+}
+next_update(){
+    resume_plan
+    [ ! -e "$STORE/pending" ] || fail "An earlier update has not been confirmed."
+    mount_boot || fail "Could not identify the installed boot storage."
+    [ "$(get_active)" = "$slot" ] || fail "The current boot slot has not been confirmed."
+    case "$slot" in A) inactive=B;; B) inactive=A;; esac
+    read -r from to oldlabel label asset bytes hash < "$RUN/plan"
+    # Free storage is checked before downloading; boot slot and package remain
+    # bounded independently. Workspace never uses RAM for the large download.
+    rm -rf "$STORE/work"
+    free=$(df -Pk "$STORE" | tail -1 | awk '{print $4}')
+    case "$free" in ''|*[!0-9]*) fail "Could not check update storage.";; esac
+    [ "$free" -ge "$(( (bytes+251658240+16777216)/1024 ))" ] || fail "Not enough free space for the update."
+    status installing "Downloading update..."
+    work="$STORE/work"
+    mkdir -p "$work"
+    rm -f "$work/package.zip"
+    rm -rf "$work/staging"
+    mkdir "$work/staging"
+    download "$ASSETS/v$label/$asset" "$work/package.zip" "$bytes" 900 ||
+        fail "Download failed. Your installed system has not changed."
+    [ "$(wc -c < "$work/package.zip" | tr -d ' ')" = "$bytes" ] &&
+        [ "$(update_hash "$work/package.zip")" = "$hash" ] ||
+        fail "Downloaded update failed verification."
+    percent=$((((step-1)*100+40)/total));status installing "Verifying the update..."
+    update_prepare "$work/package.zip" "$BOOT/boot/slots/$slot" "$work/staging" "$from" "$to" "$oldlabel" "$label" ||
+        fail "Update did not match the installed system or signature."
+    percent=$((((step-1)*100+70)/total));status installing "Preparing the next boot..."
+    slots="$BOOT/boot/slots"
+    # Use an additional staging directory; the active slot stays unchanged.
+    # Remove only stale temporary dirs and the specifically selected inactive
+    # slot after the new copy has been verified and synchronized.
+    rm -rf "$slots/$inactive.new"
+    mkdir "$slots/$inactive.new"
+    for name in vmlinuz initramfs.cpio.gz release metadata.txt; do
+        [ -f "$work/staging/$name" ] || continue
+        cp "$work/staging/$name" "$slots/$inactive.new/$name" &&
+            [ "$(update_hash "$work/staging/$name")" = "$(update_hash "$slots/$inactive.new/$name")" ] ||
+            fail "Could not write the new boot slot."
+    done
+    touch "$slots/$inactive.new/ready"
+    sync
+    rm -rf "$slots/$inactive"
+    mv "$slots/$inactive.new" "$slots/$inactive"
+    sync
+    # Journal before arming a one-time GRUB trial. A power interruption before
+    # arming leaves the stable slot selected and is reported on next boot.
+    printf '%s %s %s %s\n' "$inactive" "$to" "$label" "$slot" > "$STORE/pending.tmp"
+    sync;mv "$STORE/pending.tmp" "$STORE/pending";sync
+    set_env "$slot" "$inactive" || fail "Could not schedule the update boot."
+    rm -rf "$work";sync
+    percent=$((((step-1)*100+95)/total));status reboot "Restarting to check the update..."
+    exit 10
+}
+case "$action" in
+check)
+    if [ -e "$STORE/resume" ] || [ -e "$STORE/pending" ]; then fail "An update is already pending.";fi
+    check_catalog ;;
+start)
+    [ -s "$RUN/plan" ] && [ -s "$RUN/catalog.txt" ] && [ -s "$RUN/catalog.txt.sig" ] || fail "Check for updates first."
+    check_key
+    update_catalog_plan "$RUN/catalog.txt" "$current" "$current_label" "$RUN/approved" ||
+        fail "The update list could not be verified."
+    cmp "$RUN/approved" "$RUN/plan" || fail "Update list changed. Check again."
+    target=$(tail -1 "$RUN/approved" | cut -d' ' -f2)
+    [ -n "$target" ] && [ "$target" -gt "$current" ] || fail "No new updates."
+    cp "$RUN/catalog.txt" "$RUN/catalog.txt.sig" "$STORE/"
+    printf '%s %s\n' "$current" "$target" > "$STORE/resume.tmp"
+    sync;mv "$STORE/resume.tmp" "$STORE/resume";sync
+    next_update ;;
+continue) next_update ;;
+boot-ok)
+    # Called only after the installed UI has successfully opened its display
+    # and keyboard. GRUB consumes a trial before boot; on a failed boot the
+    # subsequent restart selects the previous active slot automatically.
+    if [ -f "$STORE/pending" ]; then
+        read -r expected sequence name previous < "$STORE/pending"
+        case "$expected:$previous" in A:B|B:A) ;; *) fail "Invalid update journal.";; esac
+        mount_boot || fail "Could not confirm the update boot."
+        active=$(get_active)
+        if [ "$slot" = "$expected" ] && [ "$current" = "$sequence" ] && [ "$current_label" = "$name" ] &&
+            { [ "$trial" = 1 ] || [ "$active" = "$slot" ]; }; then
+            set_env "$slot" "" || fail "Could not confirm the boot slot. The prior system remains available."
+            rm -f "$STORE/pending";sync;trial=0
+        else
+            # Trial failed or was not run. Keep the stable slot and stop;
+            # require fresh user approval before retrying.
+            if [ "$slot" = "$previous" ] && [ "$active" = "$previous" ]; then
+                set_env "$slot" "" || fail "Could not clear failed trial."
+                rm -f "$STORE/pending";stop_chain;status error "Update rolled back. Your previous system is safe.";exit 1
+            fi
+            fail "Could not confirm the update boot."
+        fi
+    fi
+    if [ -f "$STORE/resume" ]; then
+        # Release boot mount before a potential new update operation.
+        resume_plan
+        label=$current_label;status resume "Continuing the update sequence.";exit 11
+    fi
+    if [ "$trial" = 1 ]; then fail "Unexpected update trial. Restart to recover.";fi
+    status idle "Check for Casting OS updates." ;;
+*) fail "Unknown update operation.";;
+esac

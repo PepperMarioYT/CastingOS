@@ -25,3 +25,17 @@ make test-beta suite was rerun and passed; VM boot was not rerun on that change.
 
 Raw logs, transient pairing codes, VM disk images and build outputs are
 intentionally excluded from this public source repository.
+
+## Subsequent signed updater development
+
+- Host regression suite (make test-updates): PASS including signed
+  consecutive catalog, exact delta staging, add/replace/delete/keep,
+  wrong base/version, tampering and traversal rejection.
+- Development ISO (temporary test verification key, no experimental
+  module): built successfully; BIOS live install/default Cancel and
+  installed first boot/OOBE, persistence and UEFI boot passed on a
+  disposable 4 GiB VM disk.
+- The production key/catalog, GitHub workflow execution, full chained
+  device download/reboot and physical hardware validation remain
+  pending. The pre-updater matched experimental module is not included
+  in this development test ISO. Do not distribute it as Beta 1.
