@@ -1,2 +1,3 @@
 CASTING-CATALOG 1
 1 2 0.7-beta1 0.7-beta2 CastingOS-0.7-beta1-to-0.7-beta2.update.zip 153970075 c75ae05492a31bb24b6b9de2efb4206cb3fcd46fa3689ca61b27afbcdd478f5d
+2 3 0.7-beta2 0.7-beta3 CastingOS-0.7-beta2-to-0.7-beta3.update.zip 153959221 79c119c1d4e36938106b0521bf83c9c6206485d6f44f924ef9030d6403617420
