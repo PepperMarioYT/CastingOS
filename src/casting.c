@@ -64,7 +64,7 @@ typedef struct {
     bool reduced_motion,system_sounds,auto_time,performance,name_edit,export_requested;
     bool rtc_sync,clock_requested,boot_animation,start_receiver,receiver_enabled,wallpaper_select,allow_sharing,standby_pairing;
     bool status_battery,status_network,status_audio,status_cast;
-    int startup_page,startup_mode,launcher_motion,wallpaper_brightness;
+    int startup_page,startup_mode,launcher_motion,wallpaper_brightness,ui_resolution;
     char rtc_status[96];
     bool driver_present,driver_request,driver_switching;
     char legacy_iface[16],driver_message[160];
@@ -134,8 +134,43 @@ static void cast_begin(CastMotion *m,long long now,bool animate){
 static void cast_black_presented(CastMotion *m,long long now){
     m->stage=CAST_IN;m->started=now;m->next=now+FRAME_MS;
 }
-static uint8_t canvas[W*H],tint[W*H],wallpaper_gray[W*H];
+/* W/H are the design coordinate system, not an allocated framebuffer.
+   Raster dimensions follow the active output ratio, with a bounded pixel
+   budget. All shapes share one uniform design transform; no stretched text. */
+static uint8_t *canvas,*tint,*wallpaper_gray;
+static unsigned rw=W,rh=H,vw=W,vh=H;
+static int vx,vy;
 static bool wallpaper_ready;
+#define RASTER_BYTES ((size_t)rw*rh)
+typedef struct {unsigned w,h;} UiSize;
+static UiSize ui_size(unsigned fw,unsigned fh,int detail){
+    if(!fw||!fh)return (UiSize){W,H};
+    unsigned limh=detail?1024:480,w=fw,h=fh;
+    if(w>1280){h=(unsigned)((uint64_t)fh*1280/fw);w=1280;}
+    if(h>limh){w=(unsigned)((uint64_t)fw*limh/fh);h=limh;}
+    return (UiSize){w?w:1,h?h:1};
+}
+static bool ui_resize(unsigned width,unsigned height){
+    if(canvas&&rw==width&&rh==height)return true;
+    size_t n=(size_t)width*height;
+    uint8_t *c=calloc(n,1),*t=calloc(n,1),*wall=calloc(n,1);
+    if(!c||!t||!wall){free(c);free(t);free(wall);return false;}
+    free(canvas);free(tint);free(wallpaper_gray);canvas=c;tint=t;wallpaper_gray=wall;rw=width;rh=height;
+    vw=rw;vh=(unsigned)((uint64_t)rw*H/W);if(vh>rh){vh=rh;vw=(unsigned)((uint64_t)rh*W/H);}
+    if(!vw)vw=1;
+    if(!vh)vh=1;
+    vx=(int)(rw-vw)/2;vy=(int)(rh-vh)/2;wallpaper_ready=false;
+    return true;
+}
+static void ui_select(unsigned fw,unsigned fh,int detail){
+    UiSize z=ui_size(fw,fh,detail);if(!ui_resize(z.w,z.h))fputs("Casting OS: interface allocation failed; retaining previous raster.\n",stderr);
+}
+typedef struct {int x0,y0,x1,y1;} PixelCell;
+static PixelCell ui_cell(int x,int y){
+    if((unsigned)x>=W||(unsigned)y>=H)return (PixelCell){0,0,0,0};
+    return (PixelCell){vx+(int)((unsigned)x*vw/W),vy+(int)((unsigned)y*vh/H),vx+(int)((unsigned)(x+1)*vw/W),vy+(int)((unsigned)(y+1)*vh/H)};
+}
+
 static int draw_dx,draw_alpha=255,draw_tint;
 static bool tint_used,fast_ui;
 static unsigned video_alpha=255;
@@ -149,16 +184,36 @@ static const char *modes[]={"Miracast","KVMCast"};
 static const char *transport[]={"Wi-Fi Direct wireless display","Middleman mode (Ethernet / LAN)"};
 #define HOME_COUNT ((int)(sizeof home_names/sizeof home_names[0]))
 static int home_count(const State *s){return HOME_COUNT-(s->live?0:1);}
-static void pixel(int x,int y,uint8_t a){x+=draw_dx;if((unsigned)x<W&&(unsigned)y<H){size_t i=(size_t)y*W+x;canvas[i]=(uint8_t)((unsigned)a*(unsigned)draw_alpha/255u);tint[i]=(uint8_t)draw_tint;if(draw_tint)tint_used=true;}}
+static void pixel(int x,int y,uint8_t a){
+    PixelCell r=ui_cell(x+draw_dx,y);unsigned gray=(unsigned)a*(unsigned)draw_alpha/255u;
+    for(int j=r.y0;j<r.y1;j++)for(int i=r.x0;i<r.x1;i++){size_t k=(size_t)j*rw+i;canvas[k]=(uint8_t)gray;tint[k]=(uint8_t)draw_tint;if(draw_tint)tint_used=true;}
+}
 static void rect(int x,int y,int w,int h,uint8_t a){for(int j=0;j<h;j++)for(int i=0;i<w;i++)pixel(x+i,y+j,a);}
 /* Analytic pixel coverage only around each shape. No full-screen supersampling. */
 static float clamp01(float x){return x<0?0:x>1?1:x;}
 static void blend(int x,int y,uint8_t gray,unsigned alpha){
     x+=draw_dx;if((unsigned)x>=W||(unsigned)y>=H)return;
-    size_t i=(size_t)y*W+x;
-    uint8_t *p=canvas+i;gray=(uint8_t)((unsigned)gray*(unsigned)draw_alpha/255u);
-    if(draw_tint&&alpha){tint[i]=(uint8_t)draw_tint;tint_used=true;}
-    *p=(uint8_t)(((unsigned)*p*(255-alpha)+(unsigned)gray*alpha+127)/255);
+    gray=(uint8_t)((unsigned)gray*(unsigned)draw_alpha/255u);
+    if(vw<W||vh<H){
+        /* Area-weight the glyph/shape coverage for reduced rasters rather
+           than dropping source pixels (which would lose thin text strokes). */
+        unsigned x0=(unsigned)x*vw,x1=(unsigned)(x+1)*vw,y0=(unsigned)y*vh,y1=(unsigned)(y+1)*vh;
+        for(unsigned j=y0/H;j<(y1+H-1)/H;j++)for(unsigned i=x0/W;i<(x1+W-1)/W;i++){
+            unsigned xi=(i+1)*W<x1?(i+1)*W:x1,xa=i*W>x0?i*W:x0;
+            unsigned yi=(j+1)*H<y1?(j+1)*H:y1,ya=j*H>y0?j*H:y0;
+            unsigned a=(unsigned)((uint64_t)alpha*(xi-xa)*(yi-ya)/(W*H));
+            size_t k=(size_t)(vy+j)*rw+vx+i;
+            if(draw_tint&&a){tint[k]=(uint8_t)draw_tint;tint_used=true;}
+            canvas[k]=(uint8_t)(((unsigned)canvas[k]*(255-a)+(unsigned)gray*a+127)/255);
+        }
+    }else{
+        PixelCell r=ui_cell(x,y);
+        for(int j=r.y0;j<r.y1;j++)for(int i=r.x0;i<r.x1;i++){
+            size_t k=(size_t)j*rw+i;uint8_t *p=canvas+k;
+            if(draw_tint&&alpha){tint[k]=(uint8_t)draw_tint;tint_used=true;}
+            *p=(uint8_t)(((unsigned)*p*(255-alpha)+(unsigned)gray*alpha+127)/255);
+        }
+    }
 }
 static void coverage(int x,int y,uint8_t gray,float c){blend(x,y,gray,(unsigned)(clamp01(c)*255.0f+0.5f));}
 static void line(int x,int y,int x2,int y2,int n,uint8_t a){
@@ -379,6 +434,7 @@ static const char *setting_value(const State *s,enum settings_option id,char *b,
     case SO_PAIRING:return onoff(s->standby_pairing);
     case SO_STATS:return onoff(s->stats_show);
     case SO_DISPLAY:snprintf(b,n,"%d x %d",s->fw,s->fh);return b;
+    case SO_UI_RESOLUTION:{UiSize z=ui_size((unsigned)s->fw,(unsigned)s->fh,s->ui_resolution);snprintf(b,n,"%s %ux%u",s->ui_resolution?"1280w":"480p",z.w,z.h);return b;}
     case SO_SCALING:return (const char*[]){"Fit","Fill","Stretch"}[s->scale_mode];
     case SO_MIRROR:return s->mirror?"Mirror":"External priority";
     case SO_BRIGHTNESS:if(s->brightness<0)return "Unavailable";snprintf(b,n,"%d%%",s->brightness);return b;
@@ -474,7 +530,7 @@ static int brightness_change(int direction){
 }
 static void about_info(State *s){struct utsname u;if(!uname(&u))snprintf(s->kernel,sizeof s->kernel,"%.63s",u.release);FILE *f=fopen("/proc/uptime","r");double t=0;if(f){if(fscanf(f,"%lf",&t)!=1)t=0;fclose(f);}unsigned long n=(unsigned long)t;snprintf(s->uptime,sizeof s->uptime,"%luh %lum %lus",n/3600,(n/60)%60,n%60);}
 static void modal(const char *title,const char *line1,const char *line2,int choice,bool confirm,int accent){
-    for(size_t i=0;i<W*H;i++)canvas[i]/=3;
+    for(size_t i=0;i<RASTER_BYTES;i++)canvas[i]/=3;
     rect(139,110,576,260,9);outline(139,110,576,260,1,110);
     draw_tint=accent;center(145,title,4,245);draw_tint=0;
     center(208,line1,2,220);if(line2&&*line2)center(238,line2,2,160);
@@ -513,7 +569,7 @@ static void miracast_open(State *s){
     s->mode=0;s->page=MIRACAST_INFO;
 }
 static void miracast_driver_modal(const State *s){
-    for(size_t i=0;i<W*H;i++)canvas[i]/=3;
+    for(size_t i=0;i<RASTER_BYTES;i++)canvas[i]/=3;
     rect(91,93,672,294,9);outline(91,93,672,294,1,110);
     draw_tint=1;center(120,"Miracast driver",4,245);draw_tint=0;
     center(179,"The current driver does not support Miracast,",3,235);
@@ -534,7 +590,7 @@ static void render_fixed_chrome(const State *s){
     int dx=draw_dx,alpha=draw_alpha,accent=draw_tint;
     draw_dx=0;draw_alpha=255;draw_tint=0;
     if(s->page==HOME||s->page==SETUP)arrows(190);
-    if(s->live&&s->page==HOME)textat(18,18,"Live session",2,145);
+    if(s->live&&s->page==HOME){int a=vx,b=vy;vx=vy=0;textat(18,18,"Live session",2,145);vx=a;vy=b;}
     draw_dx=dx;draw_alpha=alpha;draw_tint=accent;
 }
 static void small_speaker(int x,int y,bool muted,uint8_t gray){
@@ -560,6 +616,7 @@ static void render_corner_clock(const State *s,uint8_t gray){
     if(s->boot>=0||(s->page==STANDBY&&(s->standby_style==3||s->standby_style==5)))return;
     int dx=draw_dx,alpha=draw_alpha,accent=draw_tint;
     draw_dx=0;draw_alpha=255;draw_tint=0;
+    int anchor_x=vx,anchor_y=vy;vx=(int)(rw-vw);vy=0;
     int x=W-18;
     if(s->clock_visible){x-=textwidth(s->clock,2);textat(x,18,s->clock,2,gray);x-=13;}
     char b[24];
@@ -577,6 +634,7 @@ static void render_corner_clock(const State *s,uint8_t gray){
         s->receiver_active?(s->address[0]?"KVMCast":"No LAN"):NULL;
     if(s->status_cast&&cast&&status_text(&x,cast,gray,34)){x-=23;status_cast(x,17,gray);x-=10;}
     if(s->state_available&&!strcmp(s->update_phase,"available"))status_text(&x,"Update",gray,0);
+    vx=anchor_x;vy=anchor_y;
     draw_dx=dx;draw_alpha=alpha;draw_tint=accent;
 }
 static void oobe_list(const char *title,int count,int selected,const char *const *labels){
@@ -619,7 +677,7 @@ static void render_installer(const State *s){
     else if(s->install_stage==3)center(440,"Do not turn off or disconnect the drive.",2,155);
 }
 static void render_body(const State *s){
-    memset(canvas,0,sizeof canvas);memset(tint,0,sizeof tint);tint_used=false;draw_tint=0;
+    memset(canvas,0,RASTER_BYTES);memset(tint,0,RASTER_BYTES);tint_used=false;draw_tint=0;
     if(s->boot>=0){draw_icon(s->live?I_MEDIA:I_CAST,W/2,190,120);
         rect(272,290,310,5,50);rect(272,290,310*s->boot/100,5,170);return;}
     switch(s->page){
@@ -801,7 +859,7 @@ static void render_body(const State *s){
         else if(s->standby_style==3){center(225,s->clock,3,145);}
         else if(s->standby_style==4){draw_icon(I_CAST,W/2,120,200);center(185,s->receiver_name,4,245);center(238,s->connected?"Connected":s->receiver_active||s->mode==0?"Ready to connect":"Receiver inactive",2,190);if(pair){center(285,s->address,2,180);center(319,"Pairing code",2,150);center(346,s->pin,4,245);}}
         if(pair&&s->standby_style<2){center(356,s->receiver_name,2,165);center(390,s->pin,3,215);}
-        if(wallpaper_ready&&s->wallpaper_name[0]&&s->standby_style<3)for(size_t i=0;i<W*H;i++)canvas[i]=(uint8_t)(canvas[i]+(unsigned)wallpaper_gray[i]*(255-canvas[i])*s->wallpaper_brightness/25500u);
+        if(wallpaper_ready&&s->wallpaper_name[0]&&s->standby_style<3)for(size_t i=0;i<RASTER_BYTES;i++)canvas[i]=(uint8_t)(canvas[i]+(unsigned)wallpaper_gray[i]*(255-canvas[i])*s->wallpaper_brightness/25500u);
         if(s->update_countdown>0){
             char b[96];snprintf(b,sizeof b,"Updating in %d seconds",s->update_countdown);
             rect(0,418,W,62,0);center(427,b,2,235);
@@ -925,12 +983,12 @@ static void render_screen_motion(const State *s){
     int dx=draw_dx,alpha=draw_alpha,accent=draw_tint;
     draw_dx=0;draw_alpha=255;draw_tint=0;
     render_body(s);render_fixed_chrome(s);
-    unsigned shift=dx<0?(unsigned)(-dx):0;if(shift>W)shift=W;
-    if(alpha==0){memset(canvas,0,sizeof canvas);memset(tint,0,sizeof tint);tint_used=false;}
+    unsigned shift=dx<0?(unsigned)((uint64_t)(-dx)*vw/W):0;if(shift>rw)shift=rw;
+    if(alpha==0){memset(canvas,0,RASTER_BYTES);memset(tint,0,RASTER_BYTES);tint_used=false;}
     else if(shift||alpha<255){
-        for(unsigned y=0;y<H;y++){
-            uint8_t *row=canvas+(size_t)y*W,*color=tint+(size_t)y*W;
-            unsigned keep=W-shift;
+        for(unsigned y=0;y<rh;y++){
+            uint8_t *row=canvas+(size_t)y*rw,*color=tint+(size_t)y*rw;
+            unsigned keep=rw-shift;
             if(shift){memmove(row,row+shift,keep);memmove(color,color+shift,keep);memset(row+keep,0,shift);memset(color+keep,0,shift);}
             if(alpha<255)for(unsigned x=0;x<keep;x++)row[x]=(uint8_t)((unsigned)row[x]*(unsigned)alpha/255u);
         }
@@ -944,15 +1002,15 @@ static bool load_wallpaper(const char *name){
     char path[160];snprintf(path,sizeof path,"/run/media/%s",name);
     Kvc image;kvc_init(&image);if(!kvc_local_jpeg(&image,path)){kvc_stop(&image);return false;}
     unsigned cw=image.width,ch=image.height;
-    if((uint64_t)cw*H>(uint64_t)ch*W)cw=(unsigned)((uint64_t)ch*W/H);else ch=(unsigned)((uint64_t)cw*H/W);
+    if((uint64_t)cw*rh>(uint64_t)ch*rw)cw=(unsigned)((uint64_t)ch*rw/rh);else ch=(unsigned)((uint64_t)cw*rh/rw);
     unsigned ox=(image.width-cw)/2,oy=(image.height-ch)/2;
-    for(unsigned y=0;y<H;y++)for(unsigned x=0;x<W;x++){
-        const uint8_t *p=image.rgb+3*((size_t)(oy+y*ch/H)*image.width+ox+x*cw/W);
-        wallpaper_gray[y*W+x]=(uint8_t)((p[0]*77u+p[1]*150u+p[2]*29u)/256u);
+    for(unsigned y=0;y<rh;y++)for(unsigned x=0;x<rw;x++){
+        const uint8_t *p=image.rgb+3*((size_t)(oy+y*ch/rh)*image.width+ox+x*cw/rw);
+        wallpaper_gray[y*rw+x]=(uint8_t)((p[0]*77u+p[1]*150u+p[2]*29u)/256u);
     }
     kvc_stop(&image);wallpaper_ready=true;return true;
 }
-static void state_init(State *s,bool live){memset(s,0,sizeof *s);s->live=live;s->page=live?SETUP:HOME;s->boot=-1;s->mode=1;s->clock_visible=true;s->clock_24=true;s->discovery_on=true;s->volume=75;s->wifi_bars=-1;s->battery=-1;s->battery_health=-1;s->standby_seconds=120;s->brightness=-1;strcpy(s->release_label,"0.7-beta4");s->settings_group=-1;s->rtc_sync=true;s->boot_animation=true;s->start_receiver=true;s->receiver_enabled=true;s->allow_sharing=true;s->standby_pairing=true;s->status_battery=true;s->status_network=true;s->status_audio=true;s->status_cast=true;s->wallpaper_brightness=30;s->about_return=SYSTEM_SETTINGS;s->cast_return=HOME;strcpy(s->region_code,"US");s->output_count=1;s->system_sounds=true;s->auto_time=true;s->auto_update=true;strcpy(s->receiver_name,"Casting OS");strcpy(s->wfd_status,"Enter to start Wi-Fi Direct discovery");update_clock(s);s->has_network=network_present();s->cores=(int)sysconf(_SC_NPROCESSORS_ONLN);FILE *f=fopen("/proc/meminfo","r");if(f){unsigned kb=0;if(fscanf(f,"MemTotal: %u kB",&kb)==1)s->ram_mib=kb/1024;fclose(f);}}
+static void state_init(State *s,bool live){memset(s,0,sizeof *s);s->live=live;s->page=live?SETUP:HOME;s->boot=-1;s->mode=1;s->clock_visible=true;s->clock_24=true;s->discovery_on=true;s->volume=75;s->wifi_bars=-1;s->battery=-1;s->battery_health=-1;s->standby_seconds=120;s->brightness=-1;strcpy(s->release_label,"0.7-beta5");s->settings_group=-1;s->rtc_sync=true;s->boot_animation=true;s->start_receiver=true;s->receiver_enabled=true;s->allow_sharing=true;s->standby_pairing=true;s->status_battery=true;s->status_network=true;s->status_audio=true;s->status_cast=true;s->wallpaper_brightness=30;s->about_return=SYSTEM_SETTINGS;s->cast_return=HOME;strcpy(s->region_code,"US");s->output_count=1;s->system_sounds=true;s->auto_time=true;s->auto_update=true;strcpy(s->receiver_name,"Casting OS");strcpy(s->wfd_status,"Enter to start Wi-Fi Direct discovery");update_clock(s);s->has_network=network_present();s->cores=(int)sysconf(_SC_NPROCESSORS_ONLN);FILE *f=fopen("/proc/meminfo","r");if(f){unsigned kb=0;if(fscanf(f,"MemTotal: %u kB",&kb)==1)s->ram_mib=kb/1024;fclose(f);}}
 static bool settings_key(State *s,unsigned key){
     bool enter=key==KEY_ENTER||key==KEY_KPENTER;
     int d=key==KEY_LEFT?-1:1;
@@ -978,6 +1036,7 @@ static bool settings_key(State *s,unsigned key){
     case SO_PAIRING:s->standby_pairing=!s->standby_pairing;break;
     case SO_STATS:s->stats_show=!s->stats_show;break;
     case SO_DISPLAY:if(enter)s->page=DISPLAY_SETTINGS;break;
+    case SO_UI_RESOLUTION:s->ui_resolution=!s->ui_resolution;break;
     case SO_SCALING:s->scale_mode=cycle_value(s->scale_mode,3,d);break;
     case SO_MIRROR:s->mirror=!s->mirror;break;
     case SO_BRIGHTNESS:s->brightness=brightness_change(d);break;
@@ -1284,33 +1343,34 @@ static bool display_setup(Display *d,Display *aux,KmsSet *ks,State *s){
     }
     if(!s->output_count){if(!display_open(d))return false;s->output_count=1;strcpy(s->output_name,"Framebuffer");}
     s->fw=(int)d->v.xres;s->fh=(int)d->v.yres;memcpy(s->graphics,d->f.id,16);s->graphics[16]=0;
+    ui_select(d->v.xres,d->v.yres,s->ui_resolution);
     return true;
 }
 static void display_release(Display *d,Display *aux,KmsSet *ks){display_close(d);display_close(aux);kms_close(ks);}
 static unsigned sample_fixed(uint32_t fx,uint32_t fy){
-    unsigned ix=fx>>8,iy=fy>>8,x2=ix+1<W?ix+1:ix,y2=iy+1<H?iy+1:iy;
+    unsigned ix=fx>>8,iy=fy>>8,x2=ix+1<rw?ix+1:ix,y2=iy+1<rh?iy+1:iy;
     unsigned ax=fx&255,ay=fy&255;
-    unsigned top=canvas[iy*W+ix]*(256-ax)+canvas[iy*W+x2]*ax;
-    unsigned bottom=canvas[y2*W+ix]*(256-ax)+canvas[y2*W+x2]*ax;
+    unsigned top=canvas[iy*rw+ix]*(256-ax)+canvas[iy*rw+x2]*ax;
+    unsigned bottom=canvas[y2*rw+ix]*(256-ax)+canvas[y2*rw+x2]*ax;
     return (top*(256-ay)+bottom*ay+32768)>>16;
 }
 static uint32_t coord(unsigned pos,unsigned src,unsigned dst){
     return dst>1?(uint32_t)((uint64_t)pos*(src-1)*256/(dst-1)):0;
 }
-static unsigned sample_ui(unsigned x,unsigned y,unsigned dw,unsigned dh){return sample_fixed(coord(x,W,dw),coord(y,H,dh));}
+static unsigned sample_ui(unsigned x,unsigned y,unsigned dw,unsigned dh){return sample_fixed(coord(x,rw,dw),coord(y,rh,dh));}
 static void present(Display *d){
-    unsigned fw=d->v.xres,fh=d->v.yres,dw=fw,dh=(unsigned)((uint64_t)fw*H/W);
-    if(dh>fh){dh=fh;dw=(unsigned)((uint64_t)fh*W/H);}
+    unsigned fw=d->v.xres,fh=d->v.yres,dw=fw,dh=(unsigned)((uint64_t)fw*rh/rw);
+    if(dh>fh){dh=fh;dw=(unsigned)((uint64_t)fh*rw/rh);}
     if(!dw||!dh)return;
     unsigned ox=(fw-dw)/2,oy=(fh-dh)/2;
-    uint32_t *xs=malloc((size_t)dw*sizeof *xs);if(xs)for(unsigned x=0;x<dw;x++)xs[x]=coord(x,W,dw);
+    uint32_t *xs=malloc((size_t)dw*sizeof *xs);if(xs)for(unsigned x=0;x<dw;x++)xs[x]=coord(x,rw,dw);
     for(unsigned y=0;y<fh;y++){
-        uint32_t fy=y>=oy&&y<oy+dh?coord(y-oy,H,dh):0;
+        uint32_t fy=y>=oy&&y<oy+dh?coord(y-oy,rh,dh):0;
         uint8_t *row=d->map+(size_t)(y+d->v.yoffset)*d->f.line_length+(size_t)d->v.xoffset*d->bytes;
         for(unsigned x=0;x<fw;x++){
-            unsigned g=0;if(x>=ox&&x<ox+dw&&y>=oy&&y<oy+dh){unsigned fx=xs?xs[x-ox]:coord(x-ox,W,dw);g=fast_ui?canvas[(fy>>8)*W+(fx>>8)]:sample_fixed(fx,fy);}
+            unsigned g=0;if(x>=ox&&x<ox+dw&&y>=oy&&y<oy+dh){unsigned fx=xs?xs[x-ox]:coord(x-ox,rw,dw);g=fast_ui?canvas[(fy>>8)*rw+(fx>>8)]:sample_fixed(fx,fy);}
             uint32_t c=d->lut[g];
-            if(tint_used&&x>=ox&&x<ox+dw&&y>=oy&&y<oy+dh){unsigned fx=xs?xs[x-ox]:coord(x-ox,W,dw);unsigned a=tint[(fy>>8)*W+(fx>>8)];if(a==1)c=d->alpha|d->red[g]|d->green[g*184/255];else if(a==2)c=d->alpha|d->red[g]|d->green[g*69/255]|d->blue[g*69/255];}
+            if(tint_used&&x>=ox&&x<ox+dw&&y>=oy&&y<oy+dh){unsigned fx=xs?xs[x-ox]:coord(x-ox,rw,dw);unsigned a=tint[(fy>>8)*rw+(fx>>8)];if(a==1)c=d->alpha|d->red[g]|d->green[g*184/255];else if(a==2)c=d->alpha|d->red[g]|d->green[g*69/255]|d->blue[g*69/255];}
             memcpy(row+(size_t)x*d->bytes,&c,d->bytes);
         }
     }
@@ -1367,20 +1427,41 @@ static void present_rgb(Display *d,const uint8_t *rgb,unsigned sw,unsigned sh,in
         memcpy(out,d->row,stride);
     }
 }
-static void video_osd(Display *d,const State *s){
-    if(!s->osd_until)return;
-    memset(canvas,0,sizeof canvas);render_osd(s);
-    unsigned fw=d->v.xres,fh=d->v.yres;unsigned left=263*fw/W,right=592*fw/W,top=394*fh/H,bottom=447*fh/H;
-    for(unsigned y=top;y<bottom;y++){uint8_t *dst=d->map+(size_t)(y+d->v.yoffset)*d->f.line_length+(size_t)d->v.xoffset*d->bytes;
-        for(unsigned x=left;x<right;x++){unsigned gx=(unsigned)((uint64_t)x*W/fw),gy=(unsigned)((uint64_t)y*H/fh);uint32_t c=d->lut[canvas[gy*W+gx]];memcpy(dst+(size_t)x*d->bytes,&c,d->bytes);}
+static void overlay_rect(Display *d,unsigned lx,unsigned ty,unsigned rx,unsigned by){
+    unsigned fw=d->v.xres,fh=d->v.yres,dw=fw,dh=(unsigned)((uint64_t)fw*rh/rw);
+    if(dh>fh){dh=fh;dw=(unsigned)((uint64_t)fh*rw/rh);}
+    if(!dw||!dh)return;
+    unsigned ox=(fw-dw)/2,oy=(fh-dh)/2;
+    unsigned left=ox+(unsigned)((uint64_t)lx*dw/rw),right=ox+(unsigned)((uint64_t)rx*dw/rw);
+    unsigned top=oy+(unsigned)((uint64_t)ty*dh/rh),bottom=oy+(unsigned)((uint64_t)by*dh/rh);
+    for(unsigned y=top;y<bottom;y++){
+        uint8_t *dst=d->map+(size_t)(y+d->v.yoffset)*d->f.line_length+(size_t)d->v.xoffset*d->bytes;
+        for(unsigned x=left;x<right;x++){
+            unsigned gx=(unsigned)((uint64_t)(x-ox)*rw/dw),gy=(unsigned)((uint64_t)(y-oy)*rh/dh);
+            unsigned g=canvas[(size_t)gy*rw+gx],a=tint[(size_t)gy*rw+gx];uint32_t c=d->lut[g];
+            if(a==1)c=d->alpha|d->red[g]|d->green[g*184/255];else if(a==2)c=d->alpha|d->red[g]|d->green[g*69/255]|d->blue[g*69/255];
+            memcpy(dst+(size_t)x*d->bytes,&c,d->bytes);
+        }
     }
 }
+static void video_osd(Display *d,const State *s){
+    if(!s->osd_until)return;
+    memset(canvas,0,RASTER_BYTES);memset(tint,0,RASTER_BYTES);render_osd(s);
+    overlay_rect(d,(unsigned)vx+263*vw/W,(unsigned)vy+394*vh/H,(unsigned)vx+592*vw/W,(unsigned)vy+447*vh/H);
+}
 static void standby_aux(Display *aux,KmsSet *ks,const State *s){
-    tint_used=false;draw_dx=0;draw_alpha=255;draw_tint=0;
     if(s->output_count<2)return;
-    memset(canvas,0,sizeof canvas);memset(tint,0,sizeof tint);tint_used=false;draw_dx=0;draw_alpha=255;draw_tint=0;draw_icon(I_CAST,W/2,188,125);center(264,"External display active",3,190);
-    render_corner_clock(s,170);
-    present(aux);kms_flush(ks,1);
+    uint8_t *old_c=canvas,*old_t=tint,*old_w=wallpaper_gray;unsigned old_rw=rw,old_rh=rh,old_vw=vw,old_vh=vh;int old_vx=vx,old_vy=vy;
+    bool old_wall=wallpaper_ready,old_tint=tint_used;
+    canvas=tint=wallpaper_gray=NULL;
+    UiSize size=ui_size(aux->v.xres,aux->v.yres,s->ui_resolution);
+    if(ui_resize(size.w,size.h)){
+        tint_used=false;draw_dx=0;draw_alpha=255;draw_tint=0;
+        draw_icon(I_CAST,W/2,188,125);center(264,"External display active",3,190);
+        render_corner_clock(s,170);present(aux);kms_flush(ks,1);
+        free(canvas);free(tint);free(wallpaper_gray);
+    }
+    canvas=old_c;tint=old_t;wallpaper_gray=old_w;rw=old_rw;rh=old_rh;vw=old_vw;vh=old_vh;vx=old_vx;vy=old_vy;wallpaper_ready=old_wall;tint_used=old_tint;
 }
 static unsigned cpu_load(void){
     static unsigned long long oldtotal,oldidle;unsigned long long a[8]={0};
@@ -1396,12 +1477,9 @@ static void video_stats(Display *d,const State *s,const Kvc *k){
     snprintf(a,sizeof a,"%ux%u  %u.%u FPS  CPU %u%%",k->width,k->height,s->fps10/10,s->fps10%10,s->cpu_percent);
     if(s->mode==0)snprintf(b,sizeof b,"Draw %u ms  Miracast",s->paint_ms);
     else snprintf(b,sizeof b,"Decode %u ms  Draw %u ms  %u kbps",k->decode_ms,s->paint_ms,s->bitrate);
-    unsigned w=d->v.xres<510?d->v.xres:510,h=d->v.yres<58?d->v.yres:58;
-    memset(canvas,0,sizeof canvas);textat(8,4,a,2,240);textat(8,29,b,2,210);
-    for(unsigned y=0;y<h;y++){uint8_t *row=d->map+(size_t)(y+d->v.yoffset)*d->f.line_length+(size_t)d->v.xoffset*d->bytes;
-        for(unsigned x=0;x<w;x++){uint32_t c=d->lut[canvas[y*W+x]];memcpy(d->row+(size_t)x*d->bytes,&c,d->bytes);}
-        memcpy(row,d->row,(size_t)w*d->bytes);
-    }
+    int x=vx,y=vy;vx=vy=0;
+    memset(canvas,0,RASTER_BYTES);memset(tint,0,RASTER_BYTES);textat(8,4,a,2,240);textat(8,29,b,2,210);
+    overlay_rect(d,0,0,510*vw/W,58*vh/H);vx=x;vy=y;
 }
 static int address_socket(void){
     int fd=socket(AF_NETLINK,SOCK_RAW|SOCK_NONBLOCK|SOCK_CLOEXEC,NETLINK_ROUTE);
@@ -1433,7 +1511,7 @@ static int open_inputs(struct pollfd *fds){
     }globfree(&g);return n;
 }
 static int preview(const char *dir){
-    State s;state_init(&s,true);s.has_network=true;s.fw=1366;s.fh=768;s.input_count=1;s.cores=2;s.ram_mib=480;strcpy(s.graphics,"Preview");s.receiver_active=true;strcpy(s.address,"192.168.1.204");strcpy(s.pin,"12345678");
+    State s;state_init(&s,true);s.has_network=true;s.fw=(int)rw;s.fh=(int)rh;s.input_count=1;s.cores=2;s.ram_mib=480;strcpy(s.graphics,"Preview");s.receiver_active=true;strcpy(s.address,"192.168.1.204");strcpy(s.pin,"12345678");
     const char *names[]={"boot","setup","home","cast-config","diagnostics","install","incompatible","clock","display","network","settings","media","miracast","audio","debug-ready","debug-connecting","debug-active","debug-offline","miracast-driver","miracast-driver-unavailable","miracast-diagnostics","battery","power","power-confirm","updates","updated","about"};
     for(int i=0;i<27;i++){
         s.boot=i==0?55:-1;s.page=(enum page[]){SETUP,SETUP,HOME,CAST_CONFIG,DIAG,INSTALL,ERROR,CLOCK_APP,DISPLAY_SETTINGS,NETWORK_SETTINGS,SYSTEM_SETTINGS,LOCAL_MEDIA,MIRACAST_INFO,AUDIO_INFO,DEBUG_MODE,DEBUG_MODE,DEBUG_MODE,DEBUG_MODE,MIRACAST_DRIVER,MIRACAST_DRIVER,MIRACAST_DIAG,BATTERY_APP,POWER,POWER_CONFIRM,UPDATE_APP,UPDATED_APP,ABOUT_APP}[i];if(i>=14&&i<18){s.debug_phase=(unsigned)(i==17?0:i-12);s.debug_seconds=i==15?60:15;strcpy(s.debug_user,"d64921837");strcpy(s.debug_address,"192.168.1.204");strcpy(s.debug_code,"123456789012");strcpy(s.debug_fingerprint,"SHA256:ExampleFingerprintForPreviewOnly");}if(s.page==MIRACAST_DRIVER){s.pending=0;s.driver_present=i==18;s.modal_choice=i==19?1:0;strcpy(s.legacy_iface,"wlan0");}if(s.page==AUDIO_INFO){s.audio_devices=1;strcpy(s.audio_status,"Ready for playback test");}
@@ -1448,18 +1526,18 @@ static int preview(const char *dir){
         render(&s);
         char p[512];int n=snprintf(p,sizeof p,"%s/%s.ppm",dir,names[i]);if(n<0||n>=(int)sizeof p)return 1;
         FILE *f=fopen(p,"wb");if(!f){perror(p);return 1;}
-        fprintf(f,"P5\n%d %d\n255\n",W,H);size_t written=fwrite(canvas,1,sizeof canvas,f);if(fclose(f)||written!=sizeof canvas)return 1;
+        fprintf(f,"P5\n%u %u\n255\n",rw,rh);size_t written=fwrite(canvas,1,RASTER_BYTES,f);if(fclose(f)||written!=RASTER_BYTES)return 1;
     }
     s.live=false;s.state_available=true;s.mode=1;s.receiver_active=true;s.boot=-1;s.battery_present=true;s.battery=62;
     strcpy(s.clock,"19:42");strcpy(s.date,"Sunday, December 20");strcpy(s.update_label,"0.7-rc1");s.update_phase[0]=0;
     for(int i=-1;i<SG_COUNT;i++){
         s.page=SYSTEM_SETTINGS;s.settings_group=i;s.setting=0;s.settings_category=0;
         render(&s);char path[512];snprintf(path,sizeof path,"%s/settings-%d.ppm",dir,i);
-        FILE *f=fopen(path,"wb");if(!f)return 1;fprintf(f,"P5\n%d %d\n255\n",W,H);size_t n=fwrite(canvas,1,sizeof canvas,f);if(fclose(f)||n!=sizeof canvas)return 1;
+        FILE *f=fopen(path,"wb");if(!f)return 1;fprintf(f,"P5\n%u %u\n255\n",rw,rh);size_t n=fwrite(canvas,1,RASTER_BYTES,f);if(fclose(f)||n!=RASTER_BYTES)return 1;
     }
     for(int i=0;i<STANDBY_STYLE_COUNT;i++){
         s.page=STANDBY;s.standby_style=i;render(&s);char path[512];snprintf(path,sizeof path,"%s/standby-%d.ppm",dir,i);
-        FILE *f=fopen(path,"wb");if(!f)return 1;fprintf(f,"P5\n%d %d\n255\n",W,H);size_t n=fwrite(canvas,1,sizeof canvas,f);if(fclose(f)||n!=sizeof canvas)return 1;
+        FILE *f=fopen(path,"wb");if(!f)return 1;fprintf(f,"P5\n%u %u\n255\n",rw,rh);size_t n=fwrite(canvas,1,RASTER_BYTES,f);if(fclose(f)||n!=RASTER_BYTES)return 1;
     }
     return 0;
 }
@@ -1611,10 +1689,19 @@ static int test(void){
     handle(&s,KEY_ESC);if(s.page!=SETUP)return 54;
     state_init(&s,true);s.has_network=false;handle(&s,KEY_ENTER);if(s.page!=ERROR)return 9;
     handle(&s,KEY_ENTER);if(s.page!=HOME)return 10;
-    memset(canvas,0,sizeof canvas);canvas[0]=10;canvas[W-1]=30;canvas[(H-1)*W]=50;canvas[H*W-1]=70;
+    memset(canvas,0,RASTER_BYTES);canvas[0]=10;canvas[W-1]=30;canvas[(H-1)*W]=50;canvas[H*W-1]=70;
     if(sample_ui(0,0,2,2)!=10||sample_ui(1,0,2,2)!=30||sample_ui(0,1,2,2)!=50||sample_ui(1,1,2,2)!=70)return 11;
-    memset(canvas,0,sizeof canvas);canvas[0]=255;
+    memset(canvas,0,RASTER_BYTES);canvas[0]=255;
     if(sample_ui(0,0,W,H)!=255||sample_ui(1,0,W,H)!=0)return 12;
+    UiSize a=ui_size(1280,1024,0),b=ui_size(3440,1440,0),c=ui_size(1920,1080,1),portrait=ui_size(1080,1920,1);
+    if(a.w!=600||a.h!=480||b.w!=1146||b.h!=480||c.w!=1280||c.h!=720||portrait.w!=576||portrait.h!=1024)return 117;
+    if(!ui_resize(a.w,a.h)||RASTER_BYTES!=288000||vw!=600||vh!=337)return 118;
+    state_init(&s,false);s.page=HOME;strcpy(s.clock,"12:34");render(&s);
+    unsigned lit=0;for(unsigned y=0;y<rh;y++)for(unsigned x=0;x<rw;x++)lit+=canvas[(size_t)y*rw+x]!=0;
+    if(!lit||!ui_resize(W,H))return 119;
+    state_init(&s,false);s.page=SYSTEM_SETTINGS;s.settings_group=SG_DISPLAY;s.setting=1;
+    handle(&s,KEY_RIGHT);if(s.ui_resolution!=1)return 120;
+    handle(&s,KEY_LEFT);if(s.ui_resolution)return 121;
     state_init(&s,false);s.index=HOME_DEBUG;
     if(!handle(&s,KEY_ENTER)||!s.debug_requested||s.page!=DEBUG_MODE)return 13;
     handle(&s,KEY_T);if(!s.terminal_requested||s.page!=HOME)return 21;
@@ -1664,18 +1751,18 @@ static int test(void){
     s.settings_category=SG_APPEARANCE;handle(&s,KEY_ENTER);
     for(int i=1;i<STANDBY_STYLE_COUNT;i++){handle(&s,KEY_RIGHT);if(s.standby_style!=i)return 104;}
     handle(&s,KEY_RIGHT);if(s.standby_style!=0)return 105;
-    s.page=STANDBY;s.standby_style=5;render(&s);for(size_t i=0;i<W*H;i++)if(canvas[i])return 106;
-    s.update_countdown=10;render(&s);bool warning=false;for(size_t i=0;i<W*H;i++)warning|=canvas[i]!=0;if(!warning)return 107;
+    s.page=STANDBY;s.standby_style=5;render(&s);for(size_t i=0;i<RASTER_BYTES;i++)if(canvas[i])return 106;
+    s.update_countdown=10;render(&s);bool warning=false;for(size_t i=0;i<RASTER_BYTES;i++)warning|=canvas[i]!=0;if(!warning)return 107;
     state_init(&s,false);s.setup_done=true;s.startup_page=1;s.startup_mode=1;s.start_receiver=false;startup_apply(&s);
     if(s.page!=STANDBY||s.mode!=1||s.receiver_enabled)return 108;
     handle(&s,KEY_ENTER);if(s.page!=HOME)return 109;
     handle(&s,KEY_ENTER);handle(&s,KEY_ENTER);if(!s.receiver_enabled)return 110;
     state_init(&s,false);s.setup_done=true;s.startup_page=3;startup_apply(&s);if(s.page!=SYSTEM_SETTINGS)return 111;
-    s.rtc_sync=false;s.standby_style=5;s.startup_page=2;s.launcher_motion=2;s.status_cast=false;
+    s.rtc_sync=false;s.ui_resolution=1;s.standby_style=5;s.startup_page=2;s.launcher_motion=2;s.status_cast=false;
     preference_text(&s,pref,sizeof pref);if(!strstr(pref,"rtc_sync=0\n")||!strstr(pref,"style=5\n")||!strstr(pref,"startup_page=2\n")||!strstr(pref,"launcher_motion=2\n")||!strstr(pref,"status_cast=0\n")||strlen(pref)>=sizeof pref-1)return 112;
     State restored;state_init(&restored,false);FILE *prefs=fmemopen(pref,strlen(pref),"r");if(!prefs)return 113;
     settings_parse(&restored,prefs);fclose(prefs);
-    if(restored.rtc_sync||restored.standby_style!=5||restored.startup_page!=2||restored.launcher_motion!=2||restored.status_cast)return 114;
+    if(restored.rtc_sync||restored.ui_resolution!=1||restored.standby_style!=5||restored.startup_page!=2||restored.launcher_motion!=2||restored.status_cast)return 114;
     char legacy[]="version=1\nsetup=1\nstyle=1\nvolume=67\nstartup_page=99\nrtc_sync=-1\n";
     state_init(&restored,false);prefs=fmemopen(legacy,strlen(legacy),"r");if(!prefs)return 115;
     settings_parse(&restored,prefs);fclose(prefs);
@@ -1752,10 +1839,12 @@ static bool update_read(State *s){
 static pid_t start_helper(const char *bin,const char *arg){pid_t p=fork();if(p==0){execl(bin,bin,arg,(char*)NULL);_exit(127);}return p;}
 static void stop_helper(pid_t *p){if(*p>0){kill(*p,SIGKILL);waitpid(*p,NULL,0);}*p=0;}
 int main(int argc,char **argv){
+    if(!ui_resize(W,H))return 1;
     if(argc==2&&!strcmp(argv[1],"--self-test"))return test();
     if(argc==5&&!strcmp(argv[1],"--test-driver-probe"))return test_driver_probe(argv[2],argv[3],!strcmp(argv[4],"present"));
     if(argc==3&&!strcmp(argv[1],"--preview"))return preview(argv[2]);
-    if(argc==3&&!strcmp(argv[1],"--splash")){Display splash={.fd=-1};if(!display_open(&splash))return 1;State st={.live=true,.boot=atoi(argv[2])};if(st.boot<0||st.boot>100)return 2;render(&st);present(&splash);return 0;}
+    if(argc==6&&!strcmp(argv[1],"--preview-aspect")){ui_select((unsigned)atoi(argv[3]),(unsigned)atoi(argv[4]),atoi(argv[5])!=0);return preview(argv[2]);}
+    if(argc==3&&!strcmp(argv[1],"--splash")){Display splash={.fd=-1};if(!display_open(&splash))return 1;ui_select(splash.v.xres,splash.v.yres,0);State st={.live=true,.boot=atoi(argv[2])};if(st.boot<0||st.boot>100)return 2;render(&st);present(&splash);return 0;}
     bool live=argc!=2||strcmp(argv[1],"--installed");
     State s;state_init(&s,live);setup_tables();s.state_available=!live&&access("/run/casting-installed",F_OK)==0;
     if(s.state_available){settings_load(&s);if(!s.setup_done){s.setup_active=true;s.page=OOBE_HELLO;}else startup_apply(&s);update_clock(&s);}
@@ -2129,6 +2218,7 @@ int main(int argc,char **argv){
             strcpy(s.update_message,"Preparing update...");
             share_stop(&share);kvc_stop(&k);s.receiver_active=false;changed=true;
         }else if(countdown!=s.update_countdown){s.update_countdown=countdown;changed=true;}
+        UiSize wanted=ui_size((unsigned)s.fw,(unsigned)s.fh,s.ui_resolution);if(!display_suspended&&(rw!=wanted.w||rh!=wanted.h)){if(ui_resize(wanted.w,wanted.h)){changed=true;aux_dirty=true;}}
         bool animate=!(s.reduced_motion||s.performance);
         if(s.live&&s.page==HOME){s.live_entered=true;s.back=HOME;}
         if(s.live_entered&&s.page==SETUP){s.page=HOME;s.back=HOME;changed=true;}
@@ -2152,7 +2242,7 @@ int main(int argc,char **argv){
                         if(progress<255){
                             State from=shown;snprintf(from.clock,sizeof from.clock,"%s",s.clock);from.clock_visible=s.clock_visible;
                             boot_intro=255;draw_dx=0;draw_alpha=(int)(255-progress);render(&from);draw_alpha=255;
-                        }else{memset(canvas,0,sizeof canvas);memset(tint,0,sizeof tint);tint_used=false;}
+                        }else{memset(canvas,0,RASTER_BYTES);memset(tint,0,RASTER_BYTES);tint_used=false;}
                         present(&d);kms_flush(&ks,0);
                         if(s.output_count>1&&s.mirror){present(&aux);kms_flush(&ks,1);}
                         cast.next=tick+FRAME_MS;
@@ -2199,7 +2289,7 @@ done:
     if(wav_pid>0){kill(wav_pid,SIGKILL);waitpid(wav_pid,NULL,0);}
     stop_helper(&resume_pid);share_stop(&share);wfd_stop(&wfd);kvc_stop(&local);kvc_stop(&k);if(nl>=0)close(nl);
     if(s.power_requested&&s.setup_done&&s.state_available)settings_store(&s);
-    if(s.power_requested){if(!display_suspended){memset(canvas,0,sizeof canvas);present(&d);kms_flush(&ks,0);}sync();reboot(s.restart_requested?RB_AUTOBOOT:RB_POWER_OFF);}
+    if(s.power_requested){if(!display_suspended){memset(canvas,0,RASTER_BYTES);present(&d);kms_flush(&ks,0);}sync();reboot(s.restart_requested?RB_AUTOBOOT:RB_POWER_OFF);}
     if(vtfd>=0)close(vtfd);
     if(tty>=0){struct vt_mode mode={.mode=VT_AUTO};ioctl(tty,VT_SETMODE,&mode);ioctl(tty,KDSKBMODE,kbmode);ioctl(tty,KDSETMODE,KD_TEXT);close(tty);}
     display_release(&d,&aux,&ks);return s.power_requested?0:3;

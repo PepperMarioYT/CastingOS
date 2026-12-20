@@ -58,8 +58,8 @@ static void apply_timezone(State *s){
     setenv("TZ",s->tz_name,1);tzset();
 }
 static void preference_text(const State *s,char *b,size_t n){
-    snprintf(b,n,"version=1\nsetup=%d\nlang=%d\nregion=%s\nzone=%s\nname=%s\nmode=%d\nvolume=%d\nmuted=%d\nclock=%d\nclock24=%d\nscale=%d\nmirror=%d\nsound=%d\nreduced=%d\nauto_time=%d\nauto_update=%d\naudio=%d\nperformance=%d\nstandby=%d\nstyle=%d\nwallpaper=%s\naudio_id=%s\nrtc_sync=%d\nboot_animation=%d\nstart_receiver=%d\nstartup_page=%d\nstartup_mode=%d\nlauncher_motion=%d\nwallpaper_brightness=%d\nstatus_battery=%d\nstatus_network=%d\nstatus_audio=%d\nstatus_cast=%d\nallow_sharing=%d\nstandby_pairing=%d\ndiscovery=%d\nstats=%d\n",
-        s->setup_done,s->language,s->region_code,s->tz_name,s->receiver_name,s->mode,s->volume,s->muted,s->clock_visible,s->clock_24,s->scale_mode,s->mirror,s->system_sounds,s->reduced_motion,s->auto_time,s->auto_update,s->audio_output,s->performance,s->standby_seconds,s->standby_style,s->wallpaper_name,s->audio_id,s->rtc_sync,s->boot_animation,s->start_receiver,s->startup_page,s->startup_mode,s->launcher_motion,s->wallpaper_brightness,s->status_battery,s->status_network,s->status_audio,s->status_cast,s->allow_sharing,s->standby_pairing,s->discovery_on,s->stats_show);
+    snprintf(b,n,"version=1\nsetup=%d\nlang=%d\nregion=%s\nzone=%s\nname=%s\nmode=%d\nvolume=%d\nmuted=%d\nclock=%d\nclock24=%d\nscale=%d\nmirror=%d\nsound=%d\nreduced=%d\nauto_time=%d\nauto_update=%d\naudio=%d\nperformance=%d\nstandby=%d\nstyle=%d\nwallpaper=%s\naudio_id=%s\nrtc_sync=%d\nboot_animation=%d\nstart_receiver=%d\nstartup_page=%d\nstartup_mode=%d\nlauncher_motion=%d\nwallpaper_brightness=%d\nstatus_battery=%d\nstatus_network=%d\nstatus_audio=%d\nstatus_cast=%d\nallow_sharing=%d\nstandby_pairing=%d\ndiscovery=%d\nstats=%d\nui_resolution=%d\n",
+        s->setup_done,s->language,s->region_code,s->tz_name,s->receiver_name,s->mode,s->volume,s->muted,s->clock_visible,s->clock_24,s->scale_mode,s->mirror,s->system_sounds,s->reduced_motion,s->auto_time,s->auto_update,s->audio_output,s->performance,s->standby_seconds,s->standby_style,s->wallpaper_name,s->audio_id,s->rtc_sync,s->boot_animation,s->start_receiver,s->startup_page,s->startup_mode,s->launcher_motion,s->wallpaper_brightness,s->status_battery,s->status_network,s->status_audio,s->status_cast,s->allow_sharing,s->standby_pairing,s->discovery_on,s->stats_show,s->ui_resolution);
 }
 static bool settings_store(const State *s){
     if(s->live||!s->state_available)return false;
@@ -87,7 +87,7 @@ static void settings_parse(State *s,FILE *f){
         else INT("startup_page",startup_page,0,START_PAGE_COUNT-1);else INT("startup_mode",startup_mode,0,START_MODE_COUNT-1);else INT("launcher_motion",launcher_motion,0,MOTION_COUNT-1);
         else INT("wallpaper_brightness",wallpaper_brightness,0,100);else INT("status_battery",status_battery,0,1);else INT("status_network",status_network,0,1);
         else INT("status_audio",status_audio,0,1);else INT("status_cast",status_cast,0,1);else INT("allow_sharing",allow_sharing,0,1);
-        else INT("standby_pairing",standby_pairing,0,1);else INT("discovery",discovery_on,0,1);else INT("stats",stats_show,0,1);
+        else INT("ui_resolution",ui_resolution,0,1);else INT("standby_pairing",standby_pairing,0,1);else INT("discovery",discovery_on,0,1);else INT("stats",stats_show,0,1);
 #undef INT
         else if(!strcmp(b,"wallpaper")&&share_name_valid(v))snprintf(s->wallpaper_name,sizeof s->wallpaper_name,"%.96s",v);
         else if(!strcmp(b,"audio_id")&&strlen(v)<64&&strspn(v,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_,-")==strlen(v))snprintf(s->audio_id,sizeof s->audio_id,"%.63s",v);

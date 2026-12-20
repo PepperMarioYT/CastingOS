@@ -33,6 +33,9 @@ inline void close_socket(sock_type s){close(s);}
 #include <random>
 #include <thread>
 #include <atomic>
+#include <filesystem>
+#include <fstream>
+#include <utility>
 
 namespace kv {
 constexpr unsigned port=47567, discovery_port=47568;
@@ -108,11 +111,15 @@ inline std::array<unsigned char,12> header(const char* tag,unsigned w,unsigned h
 }
 inline bool valid_pin(const std::string& p){return p.size()==8&&std::all_of(p.begin(),p.end(),[](char c){return c>='0'&&c<='9';});}
 struct Frame {unsigned w=0,h=0;std::vector<unsigned char> jpeg;};
-inline std::pair<unsigned,unsigned> dimensions(unsigned w,unsigned h,unsigned limitw=854,unsigned limith=480){
+// The fast preset limits height, not the source aspect ratio. The receiver
+// protocol currently limits frames to 1280 x 1024.
+enum class Quality { fast, detail };
+inline std::pair<unsigned,unsigned> dimensions(unsigned w,unsigned h,unsigned limitw=1280,unsigned limith=480){
     if(!w||!h)throw std::runtime_error("No screen available");
     double scale=std::min({1.0,double(limitw)/w,double(limith)/h});
     return {std::max(1u,unsigned(w*scale)),std::max(1u,unsigned(h*scale))};
 }
+inline std::pair<unsigned,unsigned> dimensions(unsigned w,unsigned h,Quality quality){return dimensions(w,h,1280,quality==Quality::fast?480:1024);}
 class Client{
     Socket s{SOCK_STREAM};bool flow=false;
 public:
@@ -160,9 +167,59 @@ inline std::vector<Receiver> discover(){
     }
     return out;
 }
+inline bool media_name_valid(const std::string& n){
+    if(n.size()<5||n.size()>96||n[0]=='.'||n[0]==' '||n.find("..")!=std::string::npos)return false;
+    for(unsigned char c:n)if(!((c>='A'&&c<='Z')||(c>='a'&&c<='z')||(c>='0'&&c<='9')||c==' '||c=='_'||c=='-'||c=='.'))return false;
+    auto ext=n.substr(n.find_last_of('.')==std::string::npos?n.size():n.find_last_of('.'));
+    for(char& c:ext)if(c>='A'&&c<='Z')c=char(c+32);
+    return ext==".jpg"||ext==".jpeg"||ext==".png"||ext==".wav";
+}
+inline unsigned char media_reply(sock_type fd,std::atomic<bool>& stop,int seconds){
+    auto end=std::chrono::steady_clock::now()+std::chrono::seconds(seconds);
+    while(!stop&&std::chrono::steady_clock::now()<end){
+        fd_set f;FD_ZERO(&f);FD_SET(fd,&f);timeval t{0,250000};
+        int n=select(static_cast<int>(fd+1),&f,nullptr,nullptr,&t);
+        if(n<0)throw std::runtime_error("Media connection failed");
+        if(n>0){unsigned char reply;read(fd,&reply,1);return reply;}
+    }
+    throw std::runtime_error(stop?"Cancelled.":"Media transfer timed out.");
+}
+template<class Status> void share_media(const std::string& host,const std::string& pin,const std::filesystem::path& path,std::atomic<bool>& stop,Status status,unsigned p=47569){
+    if(!valid_pin(pin))throw std::runtime_error("Enter the eight-digit pairing code");
+    std::string name=path.filename().u8string();
+    if(!media_name_valid(name))throw std::runtime_error("Choose a JPEG, PNG or WAV with a simple filename.");
+    std::string ext=path.extension().u8string();for(char& c:ext)if(c>='A'&&c<='Z')c=char(c+32);
+    if(!std::filesystem::is_regular_file(path))throw std::runtime_error("Choose a regular media file.");
+    uint64_t size=std::filesystem::file_size(path),limit=ext==".wav"?512ull*1024*1024:4ull*1024*1024;
+    if(size<12||size>limit)throw std::runtime_error("Media file is empty or too large.");
+    std::ifstream file(path,std::ios::binary);if(!file)throw std::runtime_error("Could not read media file.");
+    Socket socket(SOCK_STREAM);connect_to(socket,host,p);
+    std::array<unsigned char,22> b{};std::memcpy(b.data(),"KMS1",4);std::memcpy(b.data()+4,pin.data(),8);
+    for(unsigned i=0;i<8;i++)b[12+i]=static_cast<unsigned char>(size>>(56-8*i));
+    b[20]=static_cast<unsigned char>(name.size()>>8);b[21]=static_cast<unsigned char>(name.size());
+    write(socket.fd,b.data(),b.size());write(socket.fd,name.data(),name.size());
+    status("Approve the file on Casting OS...");
+    if(media_reply(socket.fd,stop,40)!='A')throw std::runtime_error("Receiver declined the file.");
+    std::array<char,65536> chunk{};uint64_t sent=0;unsigned last=101;
+    while(sent<size&&!stop){
+        auto len=static_cast<size_t>(std::min<uint64_t>(chunk.size(),size-sent));file.read(chunk.data(),static_cast<std::streamsize>(len));
+        if(static_cast<size_t>(file.gcount())!=len)throw std::runtime_error("File changed during transfer.");
+        write(socket.fd,chunk.data(),len);sent+=len;unsigned pc=static_cast<unsigned>(sent*100/size);
+        if(pc!=last){status("Sending "+name+": "+std::to_string(pc)+"%");last=pc;}
+    }
+    if(stop)throw std::runtime_error("Cancelled.");
+    status("Waiting for the receiver to save the file...");
+    if(media_reply(socket.fd,stop,25)!='S')throw std::runtime_error("Receiver could not save the file.");
+    status("Saved "+name+" to Media Player.");
+}
 inline int self_test(){
     auto h=header("JPG2",854,480,12345);
-    if(be16(h.data()+4)!=854||be16(h.data()+6)!=480||be32(h.data()+8)!=12345||!valid_pin("01234567")||valid_pin("0123456x")||dimensions(1024,768)!=std::make_pair(640u,480u))return 1;
+    if(be16(h.data()+4)!=854||be16(h.data()+6)!=480||be32(h.data()+8)!=12345||!valid_pin("01234567")||valid_pin("0123456x")||dimensions(1024,768)!=std::make_pair(640u,480u)||
+       dimensions(2560,1080)!=std::make_pair(1137u,480u)||
+       dimensions(1080,1920)!=std::make_pair(270u,480u)||
+       dimensions(1920,1080,Quality::detail)!=std::make_pair(1280u,720u)||
+       dimensions(1280,1024,Quality::detail)!=std::make_pair(1280u,1024u)||
+       !media_name_valid("photo.png")||media_name_valid("../photo.png")||media_name_valid("test.exe"))return 1;
     return 0;
 }
 template<class Capture,class Status> void cast(const std::string& ip,const std::string& pin,unsigned p,std::atomic<bool>& stop,Capture capture,Status status){

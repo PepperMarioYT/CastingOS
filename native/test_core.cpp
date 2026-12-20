@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 #include "kvcore.hpp"
-// Exercise the same template used by both desktop senders, including the PIN.
 int main(int argc,char** argv){
     if(kv::self_test())return 1;
-    if(argc==2){
+    if(argc==4 && std::string(argv[1])=="share"){
+        try{std::atomic<bool> stop{false};kv::share_media("127.0.0.1","01234567",std::filesystem::path(argv[3]),stop,[](const std::string&){},std::stoi(argv[2]));}
+        catch(...){return 2;}
+    }else if(argc==2){
         try{
             std::atomic<bool> stop{false};
             unsigned frames=0;

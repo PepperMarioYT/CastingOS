@@ -8,6 +8,7 @@ import CoreImage
 import AVFoundation
 import AudioToolbox
 import Darwin
+import UniformTypeIdentifiers
 
 // Native macOS 13+ sender. JPEG and optional ScreenCaptureKit system audio.
 // No recording occurs until the user presses Start and grants OS permission.
@@ -22,6 +23,16 @@ enum CastError: LocalizedError {
     case message(String)
     var errorDescription: String? {
         switch self { case .message(let s): return s }
+    }
+}
+enum CastQuality: String, CaseIterable, Identifiable {
+    case fast = "Fast – up to 480p"
+    case detail = "Detail – up to 1280 px wide"
+    var id: Self { self }
+    func dimensions(width: Int, height: Int) -> (Int, Int) {
+        guard width > 0, height > 0 else { return (2, 2) }
+        let scale = min(1.0, 1280.0 / Double(width), (self == .fast ? 480.0 : 1024.0) / Double(height))
+        return (max(1, Int(Double(width) * scale)), max(1, Int(Double(height) * scale)))
     }
 }
 func packet(_ tag: String, _ w: UInt16, _ h: UInt16, _ payload: Data) -> Data {
@@ -146,6 +157,17 @@ final class SocketLink {
         }
         return d
     }
+    func mediaReply(seconds: Int) throws -> UInt8 {
+        let deadline = Date().addingTimeInterval(Double(seconds))
+        while Date() < deadline {
+            if Task.isCancelled { throw CancellationError() }
+            var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&p, 1, 250)
+            if ready < 0 && errno != EINTR { throw CastError.message("Media connection failed.") }
+            if ready > 0 { return try read(1)[0] }
+        }
+        throw CastError.message("Media transfer timed out.")
+    }
     func close() {
         if fd >= 0 { Darwin.shutdown(fd, SHUT_RDWR); Darwin.close(fd); fd = -1 }
     }
@@ -162,7 +184,7 @@ final class NativeCaster: NSObject, ObservableObject, SCStreamOutput, SCStreamDe
     private var failed = false
     private var generation = UUID()
 
-    @MainActor func start(host: String, port: UInt16, pin: String, audio: Bool) {
+    @MainActor func start(host: String, port: UInt16, pin: String, audio: Bool, quality: CastQuality) {
         if running { return }
         guard pin.utf8.count == 8, pin.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }) else {
             status = "Enter the eight-digit pairing code."; return
@@ -191,9 +213,9 @@ final class NativeCaster: NSObject, ObservableObject, SCStreamOutput, SCStreamDe
                 guard generation == token && running else { conn.close();return }
                 let filter = SCContentFilter(display: display, excludingWindows: [])
                 let config = SCStreamConfiguration()
-                let scale = min(1.0, 854.0 / Double(display.width), 480.0 / Double(display.height))
-                config.width = max(2, Int(Double(display.width) * scale) / 2 * 2)
-                config.height = max(2, Int(Double(display.height) * scale) / 2 * 2)
+                let (width, height) = quality.dimensions(width: display.width, height: display.height)
+                config.width = max(2, width / 2 * 2)
+                config.height = max(2, height / 2 * 2)
                 config.minimumFrameInterval = CMTime(value: 1, timescale: 15)
                 config.pixelFormat = kCVPixelFormatType_32BGRA;config.queueDepth = 3
                 config.showsCursor = true;config.capturesAudio = audio
@@ -242,7 +264,7 @@ final class NativeCaster: NSObject, ObservableObject, SCStreamOutput, SCStreamDe
                 let image = CIImage(cvPixelBuffer: pixel)
                 guard let cg = ci.createCGImage(image, from: image.extent) else { return }
                 let w = cg.width, h = cg.height
-                guard w <= 1280,h <= 720,w>0,h>0,
+                guard w <= 1280,h <= 1024,w>0,h>0,
                     let jpg = NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.60]) else { return }
                 try link.write(packet("JPG2", UInt16(w), UInt16(h), jpg))
                 if link.flow {
@@ -289,51 +311,123 @@ final class NativeCaster: NSObject, ObservableObject, SCStreamOutput, SCStreamDe
     }
 }
 
+// File sharing uses the separate, locally approved KMS1 connection.
+func shareMedia(host: String, pin: String, url: URL, status: @escaping (String) -> Void) throws {
+    let name = url.lastPathComponent
+    let ext = url.pathExtension.lowercased()
+    guard pin.utf8.count == 8, pin.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }) else { throw CastError.message("Enter the eight-digit pairing code.") }
+    guard name.utf8.count >= 5, name.utf8.count <= 96, !name.hasPrefix("."), !name.hasPrefix(" "), !name.contains(".."),
+          name.utf8.allSatisfy({ ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || [32,45,46,95].contains($0) }),
+          ["jpg","jpeg","png","wav"].contains(ext) else { throw CastError.message("Choose a JPEG, PNG or WAV with a simple filename.") }
+    let scope = url.startAccessingSecurityScopedResource()
+    defer { if scope { url.stopAccessingSecurityScopedResource() } }
+    let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+    guard values.isRegularFile == true, let size = values.fileSize, size >= 12, size <= (ext == "wav" ? 512 * 1024 * 1024 : 4 * 1024 * 1024) else {
+        throw CastError.message("Media file is empty or too large.")
+    }
+    let f = try FileHandle(forReadingFrom: url); defer { try? f.close() }
+    let link = try SocketLink(host: host, port: 47569); defer { link.close() }
+    var header = Data(("KMS1" + pin).utf8)
+    var count = UInt64(size).bigEndian, nameLength = UInt16(name.utf8.count).bigEndian
+    withUnsafeBytes(of: &count) { header.append(contentsOf: $0) }
+    withUnsafeBytes(of: &nameLength) { header.append(contentsOf: $0) }
+    header.append(contentsOf: name.utf8)
+    try link.write(header); status("Approve the file on Casting OS…")
+    guard try link.mediaReply(seconds: 40) == 65 else { throw CastError.message("Receiver declined the file.") }
+    var sent = 0, last = -1
+    while sent < size {
+        if Task.isCancelled { throw CancellationError() }
+        guard let bytes = try f.read(upToCount: min(65536, size-sent)), !bytes.isEmpty else { throw CastError.message("File changed during transfer.") }
+        try link.write(bytes);sent += bytes.count
+        let percent = sent * 100 / size
+        if percent != last { status("Sending \(name): \(percent)%");last = percent }
+    }
+    status("Waiting for the receiver to save the file…")
+    guard try link.mediaReply(seconds: 25) == 83 else { throw CastError.message("Receiver could not save the file.") }
+    status("Saved \(name) to Media Player.")
+}
 struct SenderView: View {
     @StateObject var caster = NativeCaster()
     @State private var host = ""
-    @State private var port: UInt16 = 47567
     @State private var pin = ""
     @State private var audio = false
+    @State private var quality: CastQuality = .fast
     @State private var searching = false
     @State private var devices: [FoundReceiver] = []
     @State private var selection = ""
+    @State private var transfer: Task<Void, Never>?
+    @State private var transferBusy = false
+    @State private var message = ""
+    private var busy: Bool { caster.running || transferBusy || searching }
     var body: some View {
-        VStack(alignment: .leading, spacing: 17) {
-            Text("KVMCast").font(.system(size: 30, weight: .semibold))
-            Text("Native macOS sender").foregroundStyle(.secondary)
-            HStack {
-                Picker("Receiver", selection: $selection) {
-                    Text("Enter manually").tag("")
-                    ForEach(devices) { d in Text("\(d.name) — \(d.host)\(d.busy ? " (busy)" : "")").tag(d.id) }
-                }.onChange(of: selection) { value in
-                    if let d = devices.first(where: { $0.id == value }) { host = d.host;port = d.port }
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .center, spacing: 12) {
+                Image(systemName: "display").font(.system(size: 32, weight: .light))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("KVMCast").font(.system(size: 28, weight: .semibold))
+                    Text("Cast to a nearby display").foregroundStyle(.secondary)
                 }
-                Button(searching ? "Finding…" : "Find") {
-                    searching = true
-                    Task {
-                        devices = await Task.detached { findReceivers() }.value
-                        if let first = devices.first { selection = first.id;host = first.host;port = first.port }
-                        searching = false
-                    }
-                }.disabled(searching)
-            }.disabled(caster.running)
-            TextField("Receiver IPv4 address", text: $host).disabled(caster.running)
-            SecureField("Eight-digit pairing code", text: $pin).disabled(caster.running)
-            Toggle("Share system audio", isOn: $audio).disabled(caster.running)
-            Text(caster.status).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-            HStack {
-                Button("Start casting") { caster.start(host: host, port: port, pin: pin, audio: audio);pin = "" }
-                    .keyboardShortcut(.defaultAction).disabled(caster.running)
-                Button("Stop") { caster.stop() }.disabled(!caster.running)
             }
-            Spacer()
-            Text("JPEG • up to 854 × 480 • 15 FPS • unencrypted LAN transport").font(.caption).foregroundStyle(.secondary)
-        }.padding(26).frame(minWidth: 470, minHeight: 390)
+            Divider()
+            VStack(alignment: .leading, spacing: 9) {
+                Text("Receiver").font(.headline)
+                HStack {
+                    Picker("", selection: $selection) {
+                        Text("Enter manually").tag("")
+                        ForEach(devices.filter { !$0.busy }) { d in Text("\(d.name) — \(d.host)").tag(d.id) }
+                    }.labelsHidden().onChange(of: selection) { value in
+                        if let d = devices.first(where: { $0.id == value }) { host = d.host }
+                    }
+                    Button(searching ? "Finding…" : "Find") {
+                        searching = true;message = ""
+                        Task {
+                            devices = await Task.detached { findReceivers() }.value
+                            let idle = devices.filter { !$0.busy }
+                            selection = idle.count == 1 ? idle[0].id : ""
+                            if idle.count == 1 { host = idle[0].host }
+                            message = idle.isEmpty ? "No idle receivers found. Enter an address manually." : "Select a receiver and enter its pairing code."
+                            searching = false
+                        }
+                    }
+                }
+                TextField("Receiver IPv4 address", text: $host)
+                Text("Pairing code").font(.headline).padding(.top, 4)
+                SecureField("8 digits shown on the receiver", text: $pin)
+                Text("Screen quality").font(.headline).padding(.top, 4)
+                Picker("", selection: $quality) { ForEach(CastQuality.allCases) { Text($0.rawValue).tag($0) } }.labelsHidden()
+                Toggle("Share system audio", isOn: $audio)
+            }.disabled(busy)
+            HStack {
+                Button {
+                    message = ""
+                    let actualPort = devices.first(where: { $0.id == selection && $0.host == host })?.port ?? 47567
+                    caster.start(host: host, port: actualPort, pin: pin, audio: audio, quality: quality)
+                } label: { Text("Start casting").frame(maxWidth: .infinity) }
+                .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(busy)
+                Button("Stop") {
+                    if transferBusy { transfer?.cancel() } else { caster.stop() }
+                }.disabled(!caster.running && !transferBusy)
+            }
+            Button {
+                let panel = NSOpenPanel()
+                panel.allowedContentTypes = [.jpeg, .png, .wav]
+                panel.canChooseDirectories = false;panel.allowsMultipleSelection = false
+                guard panel.runModal() == .OK, let url = panel.url else { return }
+                let address = host, code = pin
+                transferBusy = true;message = "Connecting…"
+                transfer = Task.detached {
+                    do { try shareMedia(host: address, pin: code, url: url) { text in DispatchQueue.main.async { message = text } } }
+                    catch { await MainActor.run { message = error is CancellationError ? "Cancelled." : error.localizedDescription } }
+                    await MainActor.run { transferBusy = false;transfer = nil }
+                }
+            } label: { Text("Share media…").frame(maxWidth: .infinity) }.disabled(busy)
+            Text(message.isEmpty ? caster.status : message).frame(maxWidth: .infinity, minHeight: 40, alignment: .leading).padding(12).background(Color.primary.opacity(0.07),in: RoundedRectangle(cornerRadius: 8))
+            Text("Trusted LAN only: screen and files are not encrypted.").font(.caption).foregroundStyle(.secondary)
+        }.padding(26).frame(minWidth: 470, minHeight: 540)
     }
 }
 @main struct KVMCastMacApp: App {
     var body: some Scene {
-        WindowGroup { SenderView().preferredColorScheme(.dark) }
+        WindowGroup { SenderView() }
     }
 }
