@@ -4,7 +4,7 @@ import os,re,shutil,subprocess
 
 PLUGINS="coreelements app rtp rtpmanager mpegtsdemux videoparsersbad openh264 videoconvertscale dvdlpcmdec audioparsers faad audioconvert audioresample typefindfunctions".split()
 LIBS=("libgstreamer-1.0.so.0","libgstapp-1.0.so.0","libglib-2.0.so.0")
-PACKAGES=("libgstreamer1.0-0","libgstreamer-plugins-base1.0-0","libgstreamer-plugins-bad1.0-0","gstreamer1.0-plugins-base","gstreamer1.0-plugins-good","gstreamer1.0-plugins-bad","liborc-0.4-0t64","libfaad2")
+PACKAGES=("libgstreamer1.0-0","libgstreamer-plugins-base1.0-0","libgstreamer-plugins-bad1.0-0","gstreamer1.0-plugins-base","gstreamer1.0-plugins-good","gstreamer1.0-plugins-bad","gstreamer1.0-plugins-ugly","liborc-0.4-0t64","libfaad2")
 def bundle(project,root):
     media=root/"bin/casting-wfd-media"
     radio=root/"bin/casting-wfd-radio"

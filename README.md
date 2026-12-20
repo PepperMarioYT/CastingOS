@@ -286,7 +286,7 @@ sudo apt install build-essential zlib1g-dev python3 busybox-static kmod \
   linux-image-amd64 grub-pc-bin grub-efi-amd64-bin grub-common \
   xorriso mtools zstd libgdk-pixbuf-2.0-0 libopenh264-8 libasound2t64 libasound2-data ffmpeg libdrm-dev libgstreamer1.0-0 \
   libgstreamer-plugins-base1.0-0 gstreamer1.0-plugins-base \
-  gstreamer1.0-plugins-good gstreamer1.0-plugins-bad openssh-server openssh-client libcrypt-dev
+  gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly openssh-server openssh-client libcrypt-dev
 ```
 
 Use the matching Debian backports kernel packages listed in KERNEL-PACKAGES.txt. Choose the kernel version and matching module directory. The current split kernel packages may place vmlinuz in /usr/lib/modules/VERSION/vmlinuz; copy it to a writable build directory as vmlinuz-VERSION if necessary. The output must be a dedicated build directory.

@@ -29,6 +29,8 @@ jobs:
           git -C "$RUNNER_TEMP/casting-source" fetch --depth=1 origin "$GITHUB_SHA"
           git -C "$RUNNER_TEMP/casting-source" checkout --detach FETCH_HEAD
           test "$(git -C "$RUNNER_TEMP/casting-source" rev-parse HEAD)" = "$GITHUB_SHA"
+          # Build tools can modify their own working copy, never the signing checkout.
+          cp -a "$RUNNER_TEMP/casting-source" "$RUNNER_TEMP/casting-build-source"
       - name: Build matching kernel, driver and tested ISO in isolated Debian container
         shell: bash
         run: |
@@ -36,7 +38,7 @@ jobs:
           docker pull debian:13
           image_ref="$(docker image inspect --format '{{index .RepoDigests 0}}' debian:13)"
           docker run --rm \
-            --mount "type=bind,src=$RUNNER_TEMP/casting-source,dst=/src" \
+            --mount "type=bind,src=$RUNNER_TEMP/casting-build-source,dst=/src" \
             --mount "type=bind,src=$RUNNER_TEMP/casting-stage,dst=/stage" \
             --env "CASTING_SOURCE_SHA=$GITHUB_SHA" --env "CASTING_IMAGE_REF=$image_ref" \
             --workdir /src "$image_ref" bash scripts/ci-build-beta1.sh
@@ -47,6 +49,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/casting-source"
+          git diff --exit-code
+          test -z "$(git status --porcelain)"
           bash scripts/ci-stage-beta1.sh sign "$RUNNER_TEMP/casting-stage"
       - name: Create or verify draft, attach and download-verify signed assets
         shell: bash

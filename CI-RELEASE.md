@@ -19,7 +19,8 @@ not necessarily byte-identical to the previous privately tested ISO.
 The workflow runs make test-updates and a disposable-disk BIOS/UEFI VM
 install and first-boot test on the exact rebuilt ISO. Neither the
 signing key nor a GitHub token is passed into the build container.
-Nothing is uploaded as a public Actions artifact; after the container
+Nothing is uploaded as a public Actions artifact; the container receives
+a separate build checkout, not the pristine signing checkout. After it
 exits, signing and draft-only attachment steps run on the host runner.
 
 The draft includes the ISO, canonical boot payload ZIP, BUILD-INPUTS.txt,
