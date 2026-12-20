@@ -93,8 +93,8 @@ static void settings_load(State *s){
 }
 static int signal_bars(int dbm){return dbm>=-50?4:dbm>=-65?3:dbm>=-75?2:dbm>=-90?1:0;}
 static bool status_refresh(State *s){
-    int old_wifi=s->wifi_bars,old_battery=s->battery,old_ether=s->ethernet,old_charge=s->charging,old_present=s->battery_present,old_power=s->external_power;
-    s->wifi_bars=-1;s->battery=-1;s->ethernet=false;s->charging=false;s->battery_present=false;s->external_power=false;
+    int old_wifi=s->wifi_bars,old_battery=s->battery,old_ether=s->ethernet,old_charge=s->charging,old_present=s->battery_present,old_power=s->external_power,old_health=s->battery_health;
+    s->wifi_bars=-1;s->battery=-1;s->battery_health=-1;s->ethernet=false;s->charging=false;s->battery_present=false;s->external_power=false;
     glob_t g={0};char path[256],b[80];
     if(glob("/sys/class/net/*",0,NULL,&g)==0)for(size_t i=0;i<g.gl_pathc;i++){
         const char *p=g.gl_pathv[i],*name=strrchr(p,'/');if(!name||!strcmp(name+1,"lo"))continue;
@@ -115,11 +115,11 @@ static bool status_refresh(State *s){
             continue;
         }
         if(s->battery_present)continue;
-        s->battery_present=true;
+        s->battery_present=true;s->battery_health=battery_health_at(g.gl_pathv[i]);
         snprintf(path,sizeof path,"%s/capacity",g.gl_pathv[i]);if(read_line(path,b,sizeof b))s->battery=bounded_num(b,0,100,-1);
         snprintf(path,sizeof path,"%s/status",g.gl_pathv[i]);if(read_line(path,b,sizeof b))s->charging=!strcmp(b,"Charging")||!strcmp(b,"Full");
     }globfree(&g);
-    return old_wifi!=s->wifi_bars||old_battery!=s->battery||old_ether!=s->ethernet||old_charge!=s->charging||old_present!=s->battery_present||old_power!=s->external_power;
+    return old_wifi!=s->wifi_bars||old_battery!=s->battery||old_ether!=s->ethernet||old_charge!=s->charging||old_present!=s->battery_present||old_power!=s->external_power||old_health!=s->battery_health;
 }
 static void installer_load(State *s){
     FILE *f=fopen(INSTALL_DIR "/disks","r");char b[180];s->disk_count=0;s->disk_choice=0;

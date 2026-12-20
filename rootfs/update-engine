@@ -9,6 +9,14 @@ update_auto_begin(){
     touch "$1/auto-blocked" && sync
 }
 update_auto_complete(){ rm -f "$1/auto-blocked" && sync; }
+# Called after the final confirmed boot, never at download/staging time.
+update_notice_write(){
+    [ "$2" = "$3" ] && [ ! -e "$1/pending" ] || return 1
+    case "$4" in ''|*[!A-Za-z0-9._-]*) return 1;; esac
+    [ "${#4}" -le 48 ] || return 1
+    printf '%s\n' "$4" > "$1/updated-notice.tmp" && sync &&
+        mv "$1/updated-notice.tmp" "$1/updated-notice" && sync
+}
 update_hash(){ sha256sum "$1" | cut -d' ' -f1; }
 update_verify(){
     ssh-keygen -Y verify -f "$UPDATE_SIGNERS" -I casting-os-release -n casting-os-update -s "$2" < "$1" >/dev/null 2>&1

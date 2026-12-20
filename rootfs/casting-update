@@ -105,6 +105,10 @@ resume_plan(){
     [ "$total" -le 64 ] || fail "Update sequence too long."
     step=$((current-beginning+1));percent=$(((step-1)*100/total))
     if [ "$current" = "$target" ]; then
+        # Write a one-time success notice only after the final slot is confirmed.
+        [ "$action" = boot-ok ] && [ "$trial" = 0 ] &&
+            update_notice_write "$STORE" "$current" "$target" "$current_label" ||
+            fail "Could not save the update completion notice."
         update_auto_complete "$STORE" || fail "Could not clear the update hold.";stop_chain;step=$total;percent=100;label=$current_label;status complete "Casting OS is up to date.";exit 0
     fi
     update_catalog_plan "$STORE/catalog.txt" "$current" "$current_label" "$RUN/plan" ||

@@ -191,7 +191,7 @@ final class NativeCaster: NSObject, ObservableObject, SCStreamOutput, SCStreamDe
                 guard generation == token && running else { conn.close();return }
                 let filter = SCContentFilter(display: display, excludingWindows: [])
                 let config = SCStreamConfiguration()
-                let scale = min(640.0 / Double(display.width), 480.0 / Double(display.height))
+                let scale = min(1.0, 854.0 / Double(display.width), 480.0 / Double(display.height))
                 config.width = max(2, Int(Double(display.width) * scale) / 2 * 2)
                 config.height = max(2, Int(Double(display.height) * scale) / 2 * 2)
                 config.minimumFrameInterval = CMTime(value: 1, timescale: 15)
@@ -328,7 +328,7 @@ struct SenderView: View {
                 Button("Stop") { caster.stop() }.disabled(!caster.running)
             }
             Spacer()
-            Text("JPEG • 854 × 480 • 15 FPS • unencrypted LAN transport").font(.caption).foregroundStyle(.secondary)
+            Text("JPEG • up to 854 × 480 • 15 FPS • unencrypted LAN transport").font(.caption).foregroundStyle(.secondary)
         }.padding(26).frame(minWidth: 470, minHeight: 390)
     }
 }

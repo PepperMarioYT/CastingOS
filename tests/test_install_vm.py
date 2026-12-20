@@ -77,7 +77,7 @@ try:
  except RuntimeError:
     v.key('ctrl-alt-f2');time.sleep(.7);v.line('cat /run/casting-install/status >/dev/ttyS0; cat /run/casting-install/install.log >/dev/ttyS0; echo INSTALL-DIAG >/dev/ttyS0')
     v.wait_log('INSTALL-DIAG',20);raise
- v.key('ret');time.sleep(2)
+ v.key('ret');v.wait_text('restart casting os');v.key('right');v.key('ret');time.sleep(2)
 finally:v.close()
 v=VM('installed-bios')
 try:

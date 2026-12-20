@@ -35,13 +35,14 @@
 #include <sys/utsname.h>
 #include "font_atlas.h"
 #include "auto_update.h"
+#include "battery_state.h"
 
 enum { W=854,H=480, MAX_INPUT=32 };
-enum page { SETUP, HOME, CAST_CONFIG, DIAG, INSTALL, POWER, ERROR, WIFI, DISPLAY_SETTINGS, NETWORK_SETTINGS, CLOCK_APP, SYSTEM_SETTINGS, LOCAL_MEDIA, MIRACAST_INFO, AUDIO_INFO, DEBUG_MODE, ABOUT_APP, WIFI_CONFIRM, MIRACAST_DRIVER, STANDBY, OOBE_HELLO, OOBE_LANGUAGE, OOBE_REGION, OOBE_ZONE, OOBE_NAME, OOBE_MODE, OOBE_FINISH, SHARE_DIALOG, AUDIO_SELECT, UPDATE_APP, MIRACAST_DIAG };
-enum icon { I_CAST,I_MEDIA,I_DRIVE,I_POWER,I_GEAR,I_INFO,I_WARN,I_TERM,I_WIFI,I_CLOCK,I_NETWORK,I_SCREEN,I_PLAY };
+enum page { SETUP, HOME, CAST_CONFIG, DIAG, INSTALL, POWER, ERROR, WIFI, DISPLAY_SETTINGS, NETWORK_SETTINGS, CLOCK_APP, SYSTEM_SETTINGS, LOCAL_MEDIA, MIRACAST_INFO, AUDIO_INFO, DEBUG_MODE, ABOUT_APP, WIFI_CONFIRM, MIRACAST_DRIVER, STANDBY, OOBE_HELLO, OOBE_LANGUAGE, OOBE_REGION, OOBE_ZONE, OOBE_NAME, OOBE_MODE, OOBE_FINISH, SHARE_DIALOG, AUDIO_SELECT, UPDATE_APP, MIRACAST_DIAG, BATTERY_APP, POWER_CONFIRM, UPDATED_APP };
+enum icon { I_CAST,I_MEDIA,I_DRIVE,I_POWER,I_GEAR,I_INFO,I_WARN,I_TERM,I_WIFI,I_CLOCK,I_NETWORK,I_SCREEN,I_PLAY,I_BATTERY };
 typedef struct {char dev[16],model[43],token[65];unsigned long mib;} DiskChoice;
 typedef struct {
-    enum page page, back;
+    enum page page, back, power_return, battery_return;
     int index, setup_index, mode, pending, live, input_count, boot;
     int fw, fh, cores;
     unsigned ram_mib;
@@ -65,6 +66,8 @@ typedef struct {
     bool state_available,setup_active,setup_done,restart_requested,install_scan,install_request,install_scanning,install_busy;
     int language,region_choice,zone_choice,hello_index,install_stage,disk_count,disk_choice,power_choice,standby_seconds,wifi_bars,battery,osd_type;
     bool ethernet,charging,battery_present,external_power;
+    int battery_health;unsigned battery_warning;
+    long long battery_warning_due;
     char region_code[3],tz_name[72],install_status[120];
     DiskChoice disks[8];
     long long hello_start,osd_until;
@@ -77,6 +80,7 @@ typedef struct {
     bool update_busy,update_confirm,auto_update,update_paused;
     int update_countdown;
     char update_phase[24],update_label[49],update_message[120],release_label[49];
+    char notice_message[80];
     WfdDiagnostic wfd_diagnostic;
     int audio_choice,audio_count;
     char audio_id[64],audio_ids[17][64],audio_labels[17][64];
@@ -130,10 +134,10 @@ static int draw_dx,draw_alpha=255,draw_tint;
 static bool tint_used,fast_ui;
 static unsigned video_alpha=255;
 static unsigned boot_intro=255;
-static const char *home_names[]={"Cast","Diagnostics","Debug Mode","Wi-Fi","Display","Network","Clock","Media Player","Settings","Power","Install"};
+static const char *home_names[]={"Cast","Diagnostics","Debug Mode","Wi-Fi","Display","Network","Clock","Media Player","Settings","Power","Battery","Install"};
 static const char *scale_names[]={"Fit (show entire image)","Fill (crop to screen)","Stretch (no black bars)"};
 static const char *setup_names[]={"Try Casting OS","Install Casting OS","Power"};
-static const enum icon home_icons[]={I_CAST,I_INFO,I_TERM,I_WIFI,I_SCREEN,I_NETWORK,I_CLOCK,I_PLAY,I_GEAR,I_POWER,I_DRIVE};
+static const enum icon home_icons[]={I_CAST,I_INFO,I_TERM,I_WIFI,I_SCREEN,I_NETWORK,I_CLOCK,I_PLAY,I_GEAR,I_POWER,I_BATTERY,I_DRIVE};
 static const enum icon setup_icons[]={I_MEDIA,I_DRIVE,I_POWER};
 static const char *modes[]={"Miracast","KVMCast"};
 static const char *transport[]={"Wi-Fi Direct wireless display","Middleman mode (Ethernet / LAN)"};
@@ -215,6 +219,9 @@ static void draw_icon(enum icon ic,int x,int y,uint8_t a){
         circle(x+49,y+33,22,2,a,false);circle(x+49,y+33,5,2,a,false);break;
     case I_DRIVE:outline(x-55,y+1,110,39,5,a);line(x,y-45,x,y-8,6,a);
         line(x-17,y-24,x,y-8,6,a);line(x+17,y-24,x,y-8,6,a);rect(x+35,y+15,8,8,a);break;
+    case I_BATTERY:
+        outline(x-63,y-33,111,66,4,a);rect(x+49,y-13,10,26,a);
+        rect(x-51,y-21,65,42,a);break;
     case I_POWER:
         circle(x,y,43,3,a,false);rect(x-12,y-50,24,28,0);line(x,y-53,x,y-9,6,a);break;
     case I_GEAR:outline(x-48,y-36,96,72,5,a);for(int k=0;k<3;k++){line(x-30,y-20+k*20,x+30,y-20+k*20,4,a);rect(x-15+k*15,y-25+k*20,9,12,a);}break;
@@ -261,8 +268,8 @@ static void draw_signal(int x,int y,int bars,uint8_t lit,uint8_t dim){
     for(int j=0;j<4;j++){int h=4+j*4;rect(x+j*7,y+16-h,5,h,j<bars?lit:dim);}
 }
 static void render_wifi(const WifiUI *w,bool setup){
-    char b[192],masked[66];center(24,"Wi-Fi",4,245);
-    if(w->iface[0]&&w->view!=WV_ADAPTER)center(74,"Choose or connect to a wireless network",2,150);
+    char b[192],masked[66];textat(64,58,"Wi-Fi",4,245);
+    rect(64,94,726,1,65);
     switch(w->view){
     case WV_ADAPTER:
         if(!w->adapter_count){
@@ -270,9 +277,9 @@ static void render_wifi(const WifiUI *w,bool setup){
             center(277,"Plug in an adapter. Drivers load automatically.",2,165);
             center(308,"Press Enter or F5 to detect again.",2,150);
         }else{
-            center(82,"Choose a wireless adapter",2,165);
+            textat(162,104,"Choose a wireless adapter",2,165);
             for(int i=0;i<w->adapter_count;i++){
-                int y=117+i*36;if(i==w->selected)rect(162,y-4,530,32,222);
+                int y=132+i*36;if(i==w->selected)rect(162,y-4,530,32,222);
                 snprintf(b,sizeof b,"Wireless adapter %d",i+1);textat(180,y,b,2,i==w->selected?0:220);
             }
         }
@@ -339,10 +346,20 @@ static void media_scan(State *s){
         strcpy(s->media_names[s->media_count++],name+1);
     }globfree(&g);
 }
+static void menu_heading(const char *title,const char *subtitle){
+    textat(64,58,title,4,245);
+    if(subtitle&&*subtitle)fit_text(475,69,subtitle,315,2,150);
+    rect(64,102,726,1,70);
+}
+static void info_row(int y,const char *label,const char *value){
+    textat(80,y,label,2,160);fit_text(330,y,value,444,2,232);
+    rect(64,y+35,726,1,45);
+}
 static void row_option(int i,int selected,const char *label,const char *value){
-    int y=147+i*55;if(i==selected)rect(94,y-7,666,44,220);
-    textat(111,y,label,3,i==selected?0:220);
-    textat(743-textwidth(value,2),y+5,value,2,i==selected?0:165);
+    int y=125+i*53;uint8_t fg=i==selected?0:228;
+    if(i==selected)rect(64,y-7,726,48,222);else rect(64,y+41,726,1,45);
+    fit_text(84,y,label,480,3,fg);
+    int width=textwidth(value,2);fit_text(width>218?552:770-width,y+5,value,218,2,i==selected?0:175);
 }
 static void audio_info(State *s){
     glob_t g={0};s->audio_devices=0;
@@ -473,9 +490,9 @@ static void render_corner_clock(const State *s,uint8_t gray){
     int x=W-18;
     if(s->clock_visible){x-=textwidth(s->clock,2);textat(x,18,s->clock,2,gray);x-=13;}
     char b[24];
-    if(s->battery>=0){
-        snprintf(b,sizeof b,"%d%%",s->battery);status_text(&x,b,gray,42);
-        x-=32;outline(x,18,26,13,1,gray);rect(x+27,22,3,5,gray);rect(x+3,21,20*s->battery/100,7,gray);
+    if(s->battery>=0||s->battery_present){
+        if(s->battery>=0)snprintf(b,sizeof b,"%d%%",s->battery);else snprintf(b,sizeof b,"--");status_text(&x,b,gray,42);
+        x-=32;outline(x,18,26,13,1,gray);rect(x+27,22,3,5,gray);if(s->battery>=0)rect(x+3,21,20*s->battery/100,7,gray);
         if(s->charging||s->external_power){line(x+12,17,x+9,25,2,gray);line(x+9,25,x+15,25,2,gray);line(x+15,25,x+10,33,2,gray);}x-=10;
     }
     if(s->wifi_bars>=0){x-=26;draw_signal(x,17,s->wifi_bars,gray,65);x-=10;}
@@ -589,28 +606,31 @@ static void render_body(const State *s){
         if(s->output_count>1){snprintf(res,sizeof res,"%s: %s",s->secondary_name,s->mirror?"Mirror":"Standby");center(287,res,2,185);}
         else center(287,"One active display",2,165);
         center(333,"Left / Right scaling / D mirror or standby",2,160);center(374,"F5 rescan displays / F3 casting stats",2,160);center(441,"Esc back",2,145);break;}
-    case NETWORK_SETTINGS:{char b[96];draw_icon(I_NETWORK,W/2,92,230);center(155,"Network",3,245);
-        snprintf(b,sizeof b,"Network address: %s",s->address[0]?s->address:"not assigned");center(219,b,3,220);
-        snprintf(b,sizeof b,"Find this device on your network");center(262,b,2,170);
-        snprintf(b,sizeof b,"Name: %s",s->name_edit?s->name_input:s->receiver_name);center(303,b,3,230);
-        center(349,s->name_edit?"Type name / Enter save / Esc cancel":s->discovery_on?"Receiver discovery: On":"Receiver discovery: Off",2,185);
-        center(402,"R rename / Enter toggle discovery / Esc back",2,155);break;}
+    case NETWORK_SETTINGS:{
+        menu_heading("Network",s->address[0]?"Local network connected":"Not connected");
+        info_row(135,"Device name",s->name_edit?s->name_input:s->receiver_name);
+        info_row(190,"Network address",s->address[0]?s->address:"Not assigned");
+        info_row(245,"Connection",s->ethernet?"Ethernet":s->wifi_bars>0?"Wi-Fi":"No active connection");
+        info_row(300,"Receiver discovery",s->discovery_on?"On":"Off");
+        if(s->name_edit){outline(321,126,454,39,1,215);center(396,"Type the new name / Enter save / Esc cancel",2,180);}
+        else center(396,"R rename / Enter toggle discovery",2,175);
+        center(441,"Esc back",2,145);break;}
     case CLOCK_APP:center(99,s->date,3,190);center(185,s->clock,4,245);center(245,s->zone,2,150);center(282,s->time_status[0]?s->time_status:"Clock uses the system time",2,155);
         center(328,s->tz_name[0]?"Time zone selected during setup":"Left / Right adjust time zone",2,175);center(367,"Enter toggle 12 / 24 hour time",2,145);center(402,s->auto_time?"Automatic time: On":"Automatic time: Off",2,185);center(441,"Esc back",2,145);break;
-    case SYSTEM_SETTINGS:{char b[24],timeout[24],brightness[24];center(63,"Settings",4,245);
+    case SYSTEM_SETTINGS:{char b[24],timeout[24],brightness[24];menu_heading("Settings","Device preferences");
         snprintf(b,sizeof b,"%d%%",s->volume);
         if(s->standby_seconds)snprintf(timeout,sizeof timeout,"%d min",s->standby_seconds/60);else strcpy(timeout,"Never");
         if(s->brightness>=0)snprintf(brightness,sizeof brightness,"%d%%",s->brightness);else strcpy(brightness,"Unavailable");
-        const char *names[]={"Audio volume","Mute","Corner clock","Time format","Time zone","System sounds","Reduced motion","Automatic time","Audio output","Performance mode","Standby style","Standby timeout","Wallpaper","Brightness","Audio devices"};
-        const char *values[]={b,s->muted?"On":"Off",s->clock_visible?"On":"Off",s->clock_24?"24-hour":"12-hour",s->zone,s->system_sounds?"On":"Off",s->reduced_motion?"On":"Off",s->auto_time?"On":"Off",(const char*[]){"Auto","HDMI","Analog"}[s->audio_output],s->performance?"On":"Off",s->standby_style?"Clock":"Cast",timeout,s->wallpaper_name[0]?"Custom":"None",brightness,s->audio_id[0]?"Selected":"Auto"};
-        int start=(s->setting/5)*5;for(int i=start;i<start+5;i++)row_option(i-start,s->setting-start,names[i],values[i]);
-        center(419,s->setting==12?"W in Media Player sets wallpaper / Enter clears":"T: audio test / U: system updates",2,180);
+        const char *names[]={"Audio volume","Mute","Corner clock","Time format","Time zone","System sounds","Reduced motion","Automatic time","Audio output","Performance mode","Standby style","Standby timeout","Wallpaper","Brightness","Audio devices","System updates","Battery"};
+        const char *values[]={b,s->muted?"On":"Off",s->clock_visible?"On":"Off",s->clock_24?"24-hour":"12-hour",s->zone,s->system_sounds?"On":"Off",s->reduced_motion?"On":"Off",s->auto_time?"On":"Off",(const char*[]){"Auto","HDMI","Analog"}[s->audio_output],s->performance?"On":"Off",s->standby_style?"Clock":"Cast",timeout,s->wallpaper_name[0]?"Custom":"None",brightness,s->audio_id[0]?"Selected":"Auto","Open","Open"};
+        int start=(s->setting/5)*5;for(int i=start;i<start+5&&i<17;i++)row_option(i-start,s->setting-start,names[i],values[i]);
+        center(419,s->setting==12?"W in Media Player sets wallpaper / Enter clears":"T audio test / U updates / B battery",2,180);
         center(449,"Up / Down select / Left / Right change / Esc back",2,145);break;}
     case UPDATE_APP:{
-        char b[100];draw_icon(I_DRIVE,W/2,112,215);
+        char b[100];
         bool installing=s->update_busy&&!strcmp(s->update_phase,"installing");
         bool rebooting=!strcmp(s->update_phase,"reboot")||!strcmp(s->update_phase,"resume");
-        center(190,installing||rebooting?"Updating Casting OS":"System updates",4,245);
+        if(installing||rebooting||s->update_confirm){draw_icon(I_DRIVE,W/2,112,215);center(190,installing||rebooting?"Updating Casting OS":"System updates",4,245);}
         if(installing||rebooting){
             snprintf(b,sizeof b,"Installing update %d of %d",s->update_step,s->update_total);center(249,b,3,220);
             center(282,s->update_label,2,185);
@@ -625,11 +645,14 @@ static void render_body(const State *s){
             textat(235,352,"Cancel",3,s->modal_choice?215:0);textat(510,352,"Install",3,s->modal_choice?0:215);
             center(441,"Left / Right select / Enter confirm / Esc back",2,155);
         }else{
-            if(!strcmp(s->update_phase,"available")){snprintf(b,sizeof b,"%d update%s available",s->update_total,s->update_total==1?"":"s");center(246,b,3,225);}
-            else center(246,s->live?"Installed systems only":s->update_busy?"Checking for updates...":!strcmp(s->update_phase,"current")||!strcmp(s->update_phase,"complete")?"Casting OS is up to date":"",3,220);
-            if(s->update_message[0])fit_text(80,302,s->update_message,694,2,185);
-            if(s->update_paused)center(341,"Automatic installation paused: install manually to resume",2,185);
-            if(s->state_available)center(370,s->auto_update?"Automatic updates: On / A to turn off":"Automatic updates: Off / A to turn on",2,215);
+            menu_heading("System updates",s->state_available?"Installed system":"Live session");
+            info_row(135,"Installed version",s->release_label);
+            if(!strcmp(s->update_phase,"available"))snprintf(b,sizeof b,"%d update%s to %s",s->update_total,s->update_total==1?"":"s",s->update_label);
+            else snprintf(b,sizeof b,"%s",s->live?"Installed systems only":s->update_busy?"Checking...":!strcmp(s->update_phase,"current")||!strcmp(s->update_phase,"complete")?"Up to date":!strcmp(s->update_phase,"error")?"Could not check":"Ready to check");
+            info_row(190,"Update status",b);
+            info_row(245,"Automatic installation",!s->state_available?"Unavailable":s->update_paused?"Paused after failure":s->auto_update?"On (A to turn off)":"Off (A to turn on)");
+            if(s->update_message[0])fit_text(80,327,s->update_message,694,2,185);
+            if(s->update_paused)center(365,"Install manually to resume automatic updates",2,185);
             center(441,s->update_busy?(!strcmp(s->update_phase,"checking")?"Checking / Esc back":"Please wait"):s->live?"Esc back":!strcmp(s->update_phase,"available")?"Enter install / F5 check again / Esc back":"Enter check / Esc back",2,155);
         }break;}
     case AUDIO_SELECT:{
@@ -733,7 +756,7 @@ static void render_body(const State *s){
                 }else center(340,s->has_network?"Waiting for a network connection":"No network adapter detected",2,160);
             }else{center(309,"Miracast / Wi-Fi Direct",2,180);fit_text(65,340,s->wfd_status[0]?s->wfd_status:"Enter Cast for connection options",724,2,175);}
         }
-        else center(310,s->index==2?"Troubleshoot this device":s->index==10?"Install Casting OS to a drive":"Enter to open",2,140);
+        else center(310,s->index==2?"Troubleshoot this device":s->index==HOME_COUNT-1?"Install Casting OS to a drive":s->index==10?"Power and battery":"Enter to open",2,140);
         break;
     case CAST_CONFIG:draw_icon(I_CAST,W/2,100,240);center(165,"Cast configuration",3,245);
         for(int i=0;i<2;i++){int y=224+i*50;if(s->pending==i){rect(230,y-8,394,38,230);center(y,modes[i],3,0);}else center(y,modes[i],3,170);}
@@ -747,9 +770,51 @@ static void render_body(const State *s){
         snprintf(b,sizeof b,"Network address: %s",s->address[0]?s->address:"not assigned");textat(190,340,b,2,210);
         textat(190,371,s->receiver_active?"KVMCast: listening":"KVMCast: inactive",2,150);
         if(s->export_status[0]){center(410,s->export_status,2,190);}center(441,"A: About / E: Export logs / Esc back",2,140);break;}
-    case ABOUT_APP:{center(62,"About",4,245);char ver[80];snprintf(ver,sizeof ver,"Casting OS %s",s->release_label[0]?s->release_label:"0.7-beta2");center(141,ver,3,235);center(188,s->live?"Vanilla / Live session":"Vanilla / Installed",2,170);char b[150];snprintf(b,sizeof b,"Linux %s",s->kernel);center(235,b,2,210);snprintf(b,sizeof b,"Uptime: %s",s->uptime);center(275,b,2,205);center(441,"Esc back",2,145);break;}
+    case ABOUT_APP:{
+        menu_heading("About Casting OS",s->live?"Live session":"Installed");
+        info_row(135,"Version",s->release_label);
+        info_row(190,"Edition","Vanilla");
+        info_row(245,"Linux kernel",s->kernel[0]?s->kernel:"Unavailable");
+        info_row(300,"Uptime",s->uptime[0]?s->uptime:"Unavailable");
+        center(441,"Esc back",2,145);break;}
     case INSTALL:render_installer(s);break;
-    case POWER:{const char *items[]={"Shut down","Restart","Standby"};oobe_list("Power",3,s->power_choice,items);break;}
+    case POWER:{
+        menu_heading("Power","");
+        const char *items[]={"Shut down","Restart","Standby"};
+        const char *detail[]={"Turn off the device","Restart Casting OS","Keep the receiver ready"};
+        for(int i=0;i<3;i++)row_option(i,s->power_choice,items[i],detail[i]);
+        center(441,"Up / Down select / Enter continue / Esc back",2,145);break;}
+    case POWER_CONFIRM:{
+        menu_heading(s->power_choice==1?"Restart Casting OS?":"Shut down Casting OS?","");
+        draw_tint=1;draw_icon(I_WARN,W/2,179,235);draw_tint=0;
+        center(244,s->connected?"Your active cast will be disconnected.":"Open connections will be ended.",2,225);
+        center(275,"Any unfinished activity will stop.",2,175);
+        rect(s->modal_choice?455:175,330,224,48,230);
+        center(402,"Choose Cancel to keep the device running.",2,165);
+        textat(287-textwidth("Cancel",3)/2,343,"Cancel",3,s->modal_choice?215:0);
+        const char *action=s->power_choice==1?"Restart":"Shut down";
+        textat(567-textwidth(action,3)/2,343,action,3,s->modal_choice?0:215);
+        center(441,"Left / Right select / Enter confirm / Esc cancel",2,145);break;}
+    case BATTERY_APP:{
+        menu_heading("Battery",s->external_power?"Plugged in":s->battery_present?"On battery":"");
+        if(!s->battery_present){draw_icon(I_BATTERY,W/2,180,140);center(262,"No battery detected",3,230);center(304,"This device can run on external power.",2,175);}
+        else{
+            char b[48];if(s->battery>=0)snprintf(b,sizeof b,"%d%%",s->battery);else strcpy(b,"Unknown");
+            center(132,b,4,245);outline(202,192,432,30,2,180);
+            if(s->battery>=0){draw_tint=s->battery_warning==2?2:s->battery_warning==1?1:0;rect(208,198,420*s->battery/100,18,225);draw_tint=0;}
+            rect(637,201,8,12,180);
+            info_row(248,"Power source",s->external_power||s->charging?"External power":"Battery");
+            info_row(300,"Charging",s->charging?(s->battery==100?"Full":"Charging"):"Not charging");
+            if(s->battery_health>=0)snprintf(b,sizeof b,"%d%% of design capacity",s->battery_health);else strcpy(b,"Not reported");
+            info_row(352,"Estimated health",b);
+        }
+        center(441,"Esc back",2,145);break;}
+    case UPDATED_APP:{
+        draw_icon(I_DRIVE,W/2,142,220);
+        line(W/2-26,220,W/2-8,238,5,240);line(W/2-8,238,W/2+28,204,5,240);
+        center(276,"Your device has been updated",4,245);center(326,s->release_label,3,225);
+        center(378,s->notice_message[0]?s->notice_message:"Casting OS is ready to use.",2,180);
+        center(441,"Press Enter to continue",2,165);break;}
     case ERROR:case WIFI_CONFIRM:case MIRACAST_DRIVER:{
         State underneath=*s;
         underneath.page=s->page==MIRACAST_DRIVER?CAST_CONFIG:s->page==WIFI_CONFIRM?WIFI:s->page==ERROR?SETUP:s->back;
@@ -766,7 +831,11 @@ static void render_osd(const State *s){
     if(!s->osd_until)return;
     int dx=draw_dx,alpha=draw_alpha,t=draw_tint;draw_dx=0;draw_alpha=255;draw_tint=0;
     rect(263,394,328,52,0);outline(263,394,328,52,1,65);
-    if(s->osd_type==2){
+    if(s->osd_type==3||s->osd_type==4){
+        draw_tint=s->osd_type==4?2:1;
+        center(401,s->osd_type==4?"Critical battery":"Low battery",2,245);draw_tint=0;
+        char b[40];snprintf(b,sizeof b,"%d%% - Connect power",s->battery);center(424,b,2,220);
+    }else if(s->osd_type==2){
         if(s->brightness<0)center(411,"Brightness unavailable",2,220);
         else{center(402,"Brightness",2,220);rect(327,430,192,4,60);rect(327,430,192*s->brightness/100,4,225);char b[20];snprintf(b,sizeof b,"%d%%",s->brightness);textat(535,421,b,2,245);}
     }else{
@@ -814,7 +883,7 @@ static bool load_wallpaper(const char *name){
     }
     kvc_stop(&image);wallpaper_ready=true;return true;
 }
-static void state_init(State *s,bool live){memset(s,0,sizeof *s);s->live=live;s->page=live?SETUP:HOME;s->boot=-1;s->mode=1;s->clock_visible=true;s->clock_24=true;s->discovery_on=true;s->volume=75;s->wifi_bars=-1;s->battery=-1;s->standby_seconds=120;s->brightness=-1;strcpy(s->release_label,"0.7-beta2");strcpy(s->region_code,"US");s->output_count=1;s->system_sounds=true;s->auto_time=true;s->auto_update=true;strcpy(s->receiver_name,"Casting OS");strcpy(s->wfd_status,"Enter to start Wi-Fi Direct discovery");update_clock(s);s->has_network=network_present();s->cores=(int)sysconf(_SC_NPROCESSORS_ONLN);FILE *f=fopen("/proc/meminfo","r");if(f){unsigned kb=0;if(fscanf(f,"MemTotal: %u kB",&kb)==1)s->ram_mib=kb/1024;fclose(f);}}
+static void state_init(State *s,bool live){memset(s,0,sizeof *s);s->live=live;s->page=live?SETUP:HOME;s->boot=-1;s->mode=1;s->clock_visible=true;s->clock_24=true;s->discovery_on=true;s->volume=75;s->wifi_bars=-1;s->battery=-1;s->battery_health=-1;s->standby_seconds=120;s->brightness=-1;strcpy(s->release_label,"0.7-beta3");strcpy(s->region_code,"US");s->output_count=1;s->system_sounds=true;s->auto_time=true;s->auto_update=true;strcpy(s->receiver_name,"Casting OS");strcpy(s->wfd_status,"Enter to start Wi-Fi Direct discovery");update_clock(s);s->has_network=network_present();s->cores=(int)sysconf(_SC_NPROCESSORS_ONLN);FILE *f=fopen("/proc/meminfo","r");if(f){unsigned kb=0;if(fscanf(f,"MemTotal: %u kB",&kb)==1)s->ram_mib=kb/1024;fclose(f);}}
 static bool handle(State *s,unsigned key){
     if(s->driver_switching||s->install_busy)return true;
     bool enter=key==KEY_ENTER||key==KEY_KPENTER;
@@ -832,6 +901,18 @@ static bool handle(State *s,unsigned key){
         default:break;
     }return false;}
     if(s->setup_active&&s->page==WIFI&&key==KEY_F10){wifi_ui_leave(&s->wifi);s->page=OOBE_NAME;snprintf(s->name_input,sizeof s->name_input,"%s",s->receiver_name);return true;}
+    if(s->page==UPDATED_APP){
+        if(enter||key==KEY_ESC){
+            if(unlink("/run/casting-state/updates/updated-notice")!=0&&errno!=ENOENT){strcpy(s->notice_message,"Could not save acknowledgement. Try again.");return true;}
+            sync();s->page=HOME;s->index=0;s->notice_message[0]=0;return true;
+        }return false;
+    }
+    if(s->page==POWER_CONFIRM){
+        if(direction){s->modal_choice=1-s->modal_choice;return true;}
+        if(key==KEY_ESC||(enter&&!s->modal_choice)){s->page=s->power_return;return true;}
+        if(enter&&s->modal_choice){s->restart_requested=s->power_choice==1;s->power_requested=true;return true;}
+        return false;
+    }
     if(s->page==UPDATE_APP){
         if(s->update_busy){
             if(!strcmp(s->update_phase,"checking")&&key==KEY_ESC){s->page=SYSTEM_SETTINGS;return true;}
@@ -890,8 +971,9 @@ static bool handle(State *s,unsigned key){
     case HOME:
         if(key==KEY_LEFT){s->index=(s->index+home_count(s)-1)%home_count(s);return true;}
         if(key==KEY_RIGHT){s->index=(s->index+1)%home_count(s);return true;}
-        if(key==KEY_ENTER||key==KEY_KPENTER){if(s->index==2){s->page=DEBUG_MODE;s->debug_escape=0;s->debug_requested=true;s->debug_phase=0;return true;}if(s->index==3){if(s->mode==0){s->page=MIRACAST_INFO;return true;}s->page=WIFI;wifi_ui_open(&s->wifi);return true;}s->back=HOME;s->pending=s->mode;s->modal_choice=0;s->page=(enum page[]){CAST_CONFIG,DIAG,HOME,WIFI,DISPLAY_SETTINGS,NETWORK_SETTINGS,CLOCK_APP,LOCAL_MEDIA,SYSTEM_SETTINGS,POWER,INSTALL}[s->index];
+        if(key==KEY_ENTER||key==KEY_KPENTER){if(s->index==2){s->page=DEBUG_MODE;s->debug_escape=0;s->debug_requested=true;s->debug_phase=0;return true;}if(s->index==3){if(s->mode==0){s->page=MIRACAST_INFO;return true;}s->page=WIFI;wifi_ui_open(&s->wifi);return true;}s->back=HOME;s->pending=s->mode;s->modal_choice=0;s->page=(enum page[]){CAST_CONFIG,DIAG,HOME,WIFI,DISPLAY_SETTINGS,NETWORK_SETTINGS,CLOCK_APP,LOCAL_MEDIA,SYSTEM_SETTINGS,POWER,BATTERY_APP,INSTALL}[s->index];
             if(s->page==LOCAL_MEDIA){media_scan(s);}
+            if(s->page==BATTERY_APP)s->battery_return=HOME;
             if(s->page==INSTALL){s->install_scan=true;s->install_stage=0;}if(s->page==POWER)s->power_choice=0;
             return true;}
         if(key==KEY_ESC){s->page=STANDBY;return true;}
@@ -935,7 +1017,10 @@ static bool handle(State *s,unsigned key){
     case SYSTEM_SETTINGS:
         if(key==KEY_U){s->page=UPDATE_APP;s->update_confirm=false;if(s->state_available&&!s->update_phase[0])s->update_action=1;return true;}
         if(key==KEY_T){s->page=AUDIO_INFO;audio_info(s);return true;}
-        if(key==KEY_UP||key==KEY_DOWN){s->setting=(s->setting+(key==KEY_UP?14:1))%15;return true;}
+        if(key==KEY_B){s->battery_return=SYSTEM_SETTINGS;s->page=BATTERY_APP;return true;}
+        if(key==KEY_UP||key==KEY_DOWN){s->setting=(s->setting+(key==KEY_UP?16:1))%17;return true;}
+        if(enter&&s->setting==15){s->page=UPDATE_APP;s->update_confirm=false;if(s->state_available&&!s->update_phase[0])s->update_action=1;return true;}
+        if(enter&&s->setting==16){s->battery_return=SYSTEM_SETTINGS;s->page=BATTERY_APP;return true;}
         if(key==KEY_LEFT||key==KEY_RIGHT||key==KEY_ENTER){
             int d=key==KEY_LEFT?-1:1;
             if(s->setting==0){s->volume+=d*5;if(s->volume<0)s->volume=0;if(s->volume>100)s->volume=100;}
@@ -993,7 +1078,7 @@ static bool handle(State *s,unsigned key){
         }break;
     case POWER:
         if(direction){s->power_choice=(s->power_choice+3+direction)%3;return true;}
-        if(enter){if(s->power_choice==0)s->power_requested=true;else if(s->power_choice==1){s->restart_requested=true;s->power_requested=true;}else{s->page=STANDBY;s->back=HOME;}return true;}
+        if(enter){if(s->power_choice<2){s->power_return=POWER;s->modal_choice=0;s->page=POWER_CONFIRM;}else{s->page=STANDBY;s->back=HOME;}return true;}
         if(key==KEY_ESC){s->page=s->back;return true;}break;
     case WIFI_CONFIRM:
         if(key==KEY_LEFT||key==KEY_RIGHT){s->modal_choice=1-s->modal_choice;return true;}
@@ -1007,12 +1092,13 @@ static bool handle(State *s,unsigned key){
         if(key==KEY_E){s->export_requested=true;return true;}
         if(key==KEY_ESC){s->page=s->back;return true;}break;
     case INSTALL:
-        if(s->install_stage==4){if(enter){s->restart_requested=true;s->power_requested=true;}return true;}
+        if(s->install_stage==4){if(enter){s->power_choice=1;s->power_return=INSTALL;s->modal_choice=0;s->page=POWER_CONFIRM;}return true;}
         if(s->install_stage==2){if(direction){s->modal_choice=1-s->modal_choice;return true;}if(key==KEY_ESC||(enter&&!s->modal_choice)){s->install_stage=1;return true;}if(enter&&s->modal_choice){s->install_stage=3;s->install_request=true;s->install_busy=true;return true;}return false;}
         if(s->install_stage==1&&s->disk_count){if(direction){s->disk_choice=(s->disk_choice+s->disk_count+direction)%s->disk_count;return true;}if(enter){s->install_stage=2;s->modal_choice=0;return true;}}
         if(s->install_stage==5&&enter){s->install_stage=0;s->install_scan=true;return true;}
         if(key==KEY_ESC){s->page=s->back;return true;}break;
-    case UPDATE_APP:case SHARE_DIALOG:case STANDBY:case OOBE_HELLO:case OOBE_LANGUAGE:case OOBE_REGION:case OOBE_ZONE:case OOBE_NAME:case OOBE_MODE:case OOBE_FINISH:break;
+    case BATTERY_APP:if(key==KEY_ESC){s->page=s->battery_return;return true;}break;
+    case POWER_CONFIRM:case UPDATED_APP:case UPDATE_APP:case SHARE_DIALOG:case STANDBY:case OOBE_HELLO:case OOBE_LANGUAGE:case OOBE_REGION:case OOBE_ZONE:case OOBE_NAME:case OOBE_MODE:case OOBE_FINISH:break;
 
     }
     return false;
@@ -1211,14 +1297,17 @@ static int open_inputs(struct pollfd *fds){
 }
 static int preview(const char *dir){
     State s;state_init(&s,true);s.has_network=true;s.fw=1366;s.fh=768;s.input_count=1;s.cores=2;s.ram_mib=480;strcpy(s.graphics,"Preview");s.receiver_active=true;strcpy(s.address,"192.168.1.204");strcpy(s.pin,"12345678");
-    const char *names[]={"boot","setup","home","cast-config","diagnostics","install","incompatible","clock","display","network","settings","media","miracast","audio","debug-ready","debug-connecting","debug-active","debug-offline","miracast-driver","miracast-driver-unavailable","miracast-diagnostics"};
-    for(int i=0;i<21;i++){
-        s.boot=i==0?55:-1;s.page=(enum page[]){SETUP,SETUP,HOME,CAST_CONFIG,DIAG,INSTALL,ERROR,CLOCK_APP,DISPLAY_SETTINGS,NETWORK_SETTINGS,SYSTEM_SETTINGS,LOCAL_MEDIA,MIRACAST_INFO,AUDIO_INFO,DEBUG_MODE,DEBUG_MODE,DEBUG_MODE,DEBUG_MODE,MIRACAST_DRIVER,MIRACAST_DRIVER,MIRACAST_DIAG}[i];if(i>=14&&i<18){s.debug_phase=(unsigned)(i==17?0:i-12);s.debug_seconds=i==15?60:15;strcpy(s.debug_user,"d64921837");strcpy(s.debug_address,"192.168.1.204");strcpy(s.debug_code,"123456789012");strcpy(s.debug_fingerprint,"SHA256:ExampleFingerprintForPreviewOnly");}if(s.page==MIRACAST_DRIVER){s.pending=0;s.driver_present=i==18;s.modal_choice=i==19?1:0;strcpy(s.legacy_iface,"wlan0");}if(s.page==AUDIO_INFO){s.audio_devices=1;strcpy(s.audio_status,"Ready for playback test");}
+    const char *names[]={"boot","setup","home","cast-config","diagnostics","install","incompatible","clock","display","network","settings","media","miracast","audio","debug-ready","debug-connecting","debug-active","debug-offline","miracast-driver","miracast-driver-unavailable","miracast-diagnostics","battery","power","power-confirm","updates","updated","about"};
+    for(int i=0;i<27;i++){
+        s.boot=i==0?55:-1;s.page=(enum page[]){SETUP,SETUP,HOME,CAST_CONFIG,DIAG,INSTALL,ERROR,CLOCK_APP,DISPLAY_SETTINGS,NETWORK_SETTINGS,SYSTEM_SETTINGS,LOCAL_MEDIA,MIRACAST_INFO,AUDIO_INFO,DEBUG_MODE,DEBUG_MODE,DEBUG_MODE,DEBUG_MODE,MIRACAST_DRIVER,MIRACAST_DRIVER,MIRACAST_DIAG,BATTERY_APP,POWER,POWER_CONFIRM,UPDATE_APP,UPDATED_APP,ABOUT_APP}[i];if(i>=14&&i<18){s.debug_phase=(unsigned)(i==17?0:i-12);s.debug_seconds=i==15?60:15;strcpy(s.debug_user,"d64921837");strcpy(s.debug_address,"192.168.1.204");strcpy(s.debug_code,"123456789012");strcpy(s.debug_fingerprint,"SHA256:ExampleFingerprintForPreviewOnly");}if(s.page==MIRACAST_DRIVER){s.pending=0;s.driver_present=i==18;s.modal_choice=i==19?1:0;strcpy(s.legacy_iface,"wlan0");}if(s.page==AUDIO_INFO){s.audio_devices=1;strcpy(s.audio_status,"Ready for playback test");}
         if(s.page==MIRACAST_DIAG){s.mode=0;s.wfd_phase=WFD_SEARCH;s.wifi_bars=3;s.battery=62;s.external_power=true;s.output_count=2;
             strcpy(s.wfd_diagnostic.iface,"wlan0");strcpy(s.wfd_diagnostic.driver,"8821au");strcpy(s.wfd_diagnostic.name,"Casting OS");
             s.wfd_diagnostic.capability=WD_ACCEPTED;s.wfd_diagnostic.advertisement=WD_CONFIRMED;s.wfd_diagnostic.discovery=WD_ACCEPTED;
             s.wfd_diagnostic.count=2;strcpy(s.wfd_diagnostic.nearby[0],"Windows PC");strcpy(s.wfd_diagnostic.nearby[1],"Phone");
             strcpy(s.wfd_status,"Discover Casting OS in Windows or Android wireless display");}
+        if(s.page==BATTERY_APP){s.battery_present=true;s.battery=62;s.battery_health=84;s.charging=true;}
+        if(s.page==POWER_CONFIRM){s.power_choice=1;s.modal_choice=0;}
+        if(s.page==UPDATE_APP){s.live=false;s.state_available=true;strcpy(s.update_phase,"available");s.update_total=1;strcpy(s.update_label,"0.7-beta4");}
         render(&s);
         char p[512];int n=snprintf(p,sizeof p,"%s/%s.ppm",dir,names[i]);if(n<0||n>=(int)sizeof p)return 1;
         FILE *f=fopen(p,"wb");if(!f){perror(p);return 1;}
@@ -1365,7 +1454,10 @@ static int test(void){
     handle(&s,KEY_ESC);handle(&s,KEY_ESC);if(s.page!=STANDBY||!s.live_entered)return 6;handle(&s,KEY_LEFTMETA);
     s.index=HOME_COUNT-1;handle(&s,KEY_ENTER);if(s.page!=INSTALL||s.back!=HOME)return 7;
     handle(&s,KEY_ESC);if(s.page!=HOME)return 51;handle(&s,KEY_ESC);if(s.page!=STANDBY)return 52;handle(&s,KEY_LEFTMETA);
-    s.index=9;handle(&s,KEY_ENTER);handle(&s,KEY_ENTER);if(!s.power_requested)return 8;
+    s.index=9;handle(&s,KEY_ENTER);handle(&s,KEY_ENTER);if(s.page!=POWER_CONFIRM||s.power_requested||s.modal_choice)return 8;
+    handle(&s,KEY_ENTER);if(s.page!=POWER||s.power_requested)return 92;
+    handle(&s,KEY_DOWN);handle(&s,KEY_ENTER);if(s.page!=POWER_CONFIRM||s.power_requested||s.modal_choice)return 93;
+    handle(&s,KEY_RIGHT);handle(&s,KEY_ENTER);if(!s.power_requested||!s.restart_requested)return 94;
     state_init(&s,true);s.setup_index=1;handle(&s,KEY_ENTER);if(s.page!=INSTALL||s.back!=SETUP)return 53;
     handle(&s,KEY_ESC);if(s.page!=SETUP)return 54;
     state_init(&s,true);s.has_network=false;handle(&s,KEY_ENTER);if(s.page!=ERROR)return 9;
@@ -1384,7 +1476,7 @@ static int test(void){
     VideoRect tall=video_rect(800,600,640,400,1);if(tall.cw!=533||tall.ch!=400)return 19;
     struct drm_mode_modeinfo mm[3]={{.hdisplay=3840,.vdisplay=2160,.type=DRM_MODE_TYPE_PREFERRED},{.hdisplay=1280,.vdisplay=800,.type=DRM_MODE_TYPE_PREFERRED},{.hdisplay=1920,.vdisplay=1080}};
     if(kms_mode_index(mm,3)!=1||!kms_is_internal(DRM_MODE_CONNECTOR_LVDS)||kms_is_internal(DRM_MODE_CONNECTOR_HDMIA))return 20;
-    if(home_count(&s)!=10){return 55;}state_init(&s,true);if(home_count(&s)!=11)return 56;
+    if(home_count(&s)!=11){return 55;}state_init(&s,true);if(home_count(&s)!=12)return 56;
     state_init(&s,true);s.page=INSTALL;s.install_stage=1;s.disk_count=1;
     handle(&s,KEY_ENTER);if(s.install_stage!=2||s.modal_choice||s.install_request)return 80;
     handle(&s,KEY_ENTER);if(s.install_stage!=1||s.install_request)return 81;
@@ -1409,6 +1501,13 @@ static int test(void){
     s.wfd_phase=WFD_APPROVAL;if(handle(&s,KEY_F3)||s.page!=MIRACAST_INFO||s.wfd_cmd)return 90;
     if(!handle(&s,KEY_ENTER)||s.wfd_cmd!=WFD_ACCEPT)return 91;
     puts("F3 Miracast diagnostics, export, back and local approval preserve the active session.");
+    state_init(&s,false);s.page=HOME;s.index=10;handle(&s,KEY_ENTER);
+    if(s.page!=BATTERY_APP||s.battery_return!=HOME)return 95;
+    handle(&s,KEY_ESC);if(s.page!=HOME)return 96;
+    if(battery_warning_level(true,15,false)!=1||battery_warning_level(true,5,false)!=2||battery_warning_level(true,5,true)||battery_warning_level(false,2,false)||battery_warning_level(true,-1,false)||battery_health_ratio(800,1000)!=80||battery_health_ratio(0,1000)!=-1)return 97;
+    s.page=INSTALL;s.install_stage=4;handle(&s,KEY_ENTER);if(s.page!=POWER_CONFIRM||s.power_requested||s.modal_choice)return 98;
+    handle(&s,KEY_ESC);if(s.page!=INSTALL||s.power_requested)return 99;
+    puts("Battery warning boundaries, battery page, and safe power confirmations passed.");
     puts("All UI state, output policy and scaling checks passed.");return wifi_ui_test();
 }
 /* A dedicated kernel virtual terminal handles the shell. Keep the receiver
@@ -1562,7 +1661,7 @@ int main(int argc,char **argv){
                 if(e.code==KEY_CAPSLOCK){if(foreground)caps=!caps;continue;}
                 if(!foreground||switched||!ui_foreground(tty))continue;
                 last_input=kvc_now();if(s.install_busy)continue;
-                if(s.page==SHARE_DIALOG||s.page==UPDATE_APP){changed=handle(&s,e.code)||changed;continue;}
+                if(s.page==SHARE_DIALOG||s.page==UPDATE_APP||s.page==POWER_CONFIRM||s.page==UPDATED_APP){changed=handle(&s,e.code)||changed;continue;}
                 if(e.code==KEY_BRIGHTNESSUP||e.code==KEY_BRIGHTNESSDOWN){s.brightness=brightness_change(e.code==KEY_BRIGHTNESSUP?1:-1);s.osd_type=2;s.osd_until=kvc_now()+2000;changed=true;continue;}
                 if(e.code==KEY_VOLUMEUP||e.code==KEY_VOLUMEDOWN||e.code==KEY_MUTE){if(e.code==KEY_MUTE)s.muted=!s.muted;else{s.volume+=e.code==KEY_VOLUMEUP?5:-5;if(s.volume<0)s.volume=0;if(s.volume>100)s.volume=100;s.muted=false;}s.osd_type=1;s.osd_until=kvc_now()+2000;changed=true;kvc_volume(&k,s.volume,s.muted);audio_pref(&s);continue;}
                 if(!s.setup_active&&ctrl[i]&&alt[i]&&e.code==KEY_F2){
@@ -1604,7 +1703,15 @@ int main(int argc,char **argv){
         if(s.install_request&&!install_pid){s.install_request=false;DiskChoice *dc=&s.disks[s.disk_choice];install_pid=fork();if(install_pid==0){execl("/bin/casting-install","casting-install","install",dc->dev,dc->token,"ERASE_SELECTED_DRIVE",(char*)NULL);_exit(127);}if(install_pid<0){install_pid=0;s.install_busy=false;s.install_stage=5;strcpy(s.install_status,"Could not start installer.");}changed=true;}
         if(install_pid>0){char b[120];if(read_line(INSTALL_DIR "/status",b,sizeof b)&&strcmp(b,s.install_status)){snprintf(s.install_status,sizeof s.install_status,"%s",b);changed=true;}int st;if(waitpid(install_pid,&st,WNOHANG)==install_pid){bool ok=WIFEXITED(st)&&WEXITSTATUS(st)==0;install_pid=0;if(s.install_scanning){s.install_scanning=false;installer_load(&s);s.install_stage=ok&&s.disk_count?1:5;if(ok&&!s.disk_count)strcpy(s.install_status,"No suitable internal drives detected.");}else{s.install_busy=false;s.install_stage=ok?4:5;}changed=true;}}
         long long now_status=kvc_now();
-        if(now_status>=status_due){status_due=now_status+1500;if(status_refresh(&s)){changed=true;aux_dirty=true;}}
+        if(now_status>=status_due){
+            status_due=now_status+1500;if(status_refresh(&s)){changed=true;aux_dirty=true;}
+            unsigned alert=battery_warning_level(s.battery_present,s.battery,s.external_power||s.charging);
+            if(alert&&(!s.battery_warning||alert>s.battery_warning||now_status>=s.battery_warning_due)){
+                s.osd_type=alert==2?4:3;s.osd_until=now_status+10000;s.battery_warning_due=now_status+300000;changed=true;
+            }
+            if(!alert&&(s.osd_type==3||s.osd_type==4)){s.osd_until=0;changed=true;}
+            if(alert!=s.battery_warning){s.battery_warning=alert;changed=true;}
+        }
         if(s.page==OOBE_HELLO&&now_status-s.hello_start>=3000){s.hello_start=now_status;s.hello_index=(s.hello_index+1)%LANG_COUNT;changed=true;}
         if(!video&&!s.setup_active&&s.page==HOME&&s.standby_seconds>0&&!s.connected&&now_status-last_input>=(long long)s.standby_seconds*1000){s.page=STANDBY;changed=true;}
         if(s.osd_until&&now_status>=s.osd_until){s.osd_until=0;changed=true;}
@@ -1623,6 +1730,9 @@ int main(int argc,char **argv){
                 }
                 if(code==10){s.page=UPDATE_APP;s.update_busy=true;s.restart_requested=true;s.power_requested=true;}
                 else if(code==11&&job==3){s.page=UPDATE_APP;s.update_action=3;s.update_busy=true;}
+                else if(job==3&&code==0){
+                    char notice[49];if(read_line("/run/casting-state/updates/updated-notice",notice,sizeof notice)&&!strcmp(notice,s.release_label)){s.page=UPDATED_APP;s.notice_message[0]=0;}
+                }
                 else if(job==3&&!boot_ready&&!s.setup_active){s.page=UPDATE_APP;strcpy(s.update_phase,"error");if(!s.update_message[0])strcpy(s.update_message,"Could not confirm the current system.");}
                 else if(code!=0&&!s.update_message[0])strcpy(s.update_message,"Update service could not finish.");
             }

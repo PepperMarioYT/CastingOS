@@ -23,6 +23,15 @@ with tempfile.TemporaryDirectory(dir=TMP) as tmp:
     assert not (hold/'auto-blocked').exists()
     shell('update_auto_begin "$1" start-auto',hold)
     print('Persistent auto-install hold blocks retries until successful completion; manual retry allowed')
+    assert shell('update_notice_write "$1" 2 3 0.7-beta2',hold,check=False).returncode
+    assert not (hold/'updated-notice').exists()
+    (hold/'pending').touch()
+    assert shell('update_notice_write "$1" 3 3 0.7-beta3',hold,check=False).returncode
+    assert not (hold/'updated-notice').exists()
+    (hold/'pending').unlink()
+    shell('update_notice_write "$1" 3 3 0.7-beta3',hold)
+    assert (hold/'updated-notice').read_text()=='0.7-beta3\n'
+    print('Update completion notice absent on intermediate/unconfirmed boots; stored on final confirmation')
     def slot(seq,label,kernel,ram,metadata=None):
         p=t/label;p.mkdir();(p/'vmlinuz').write_bytes(kernel);(p/'initramfs.cpio.gz').write_bytes(ram)
         (p/'release').write_text(f'{seq} {label}\n')

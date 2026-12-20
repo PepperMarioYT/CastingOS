@@ -1,6 +1,6 @@
-# Casting OS 0.7 Beta 2
+# Casting OS 0.7 Beta 3
 
-A tiny, keyboard-first Linux receiver appliance. **Beta 2, not production-ready.** See BETA2-NOTES.md for current changes, BETA-NOTES.md for Beta 1, ALPHA-NOTES.md for the installer and OOBE, and RELEASE-PLAN-0.7.md for future release gates. This source repository contains no bootable images; build the image locally.
+A tiny, keyboard-first Linux receiver appliance. **Beta 3, not production-ready.** See BETA3-NOTES.md for current changes, BETA2-NOTES.md for Beta 2, BETA-NOTES.md for Beta 1, ALPHA-NOTES.md for the installer and OOBE, and RELEASE-PLAN-0.7.md for future release gates. Download verified builds from the GitHub Releases page, or build the image locally.
 
 ## Licensing
 
@@ -8,7 +8,7 @@ KVMCast is MIT-licensed; see LICENSES/MIT.txt. Casting OS core licensing and the
 
 ## Quick start
 
-1. Prefer a virtual machine first. Attach `CastingOS-0.7-beta2-x86_64.iso` as the virtual CD. Use at least 512 MiB RAM, two virtual CPUs, standard VGA graphics when available, and a virtual Ethernet adapter.
+1. Prefer a virtual machine first. Attach `CastingOS-0.7-beta3-x86_64.iso` as the virtual CD. Use at least 512 MiB RAM, two virtual CPUs, standard VGA graphics when available, and a virtual Ethernet adapter.
 2. For a physical x86-64 PC, write the ISO as a **raw boot image** to an empty USB stick using a trusted imaging utility. This erases the selected USB stick, so back up its contents and double-check that the selected device is the USB, not your computer's drive.
 3. Boot in legacy BIOS or 64-bit UEFI mode. This privately built UEFI image is unsigned and therefore is not supported by Secure Boot. Prefer a compatible virtual machine for testing rather than changing security settings.
 4. On the Try Casting OS screen, press Enter. The live receiver defaults to KVMCast Middleman mode. Plug the receiver into an existing network with Ethernet and DHCP. A wireless sender on the same LAN can also connect. For wireless receiver setup, open the Wi-Fi app from the launcher (three Right presses from Cast, then Enter).
@@ -112,6 +112,15 @@ unencrypted and restricted to trusted local networks. See BETA-NOTES.md.
   mount it manually **read-only** at /run/media; never mount an unknown internal
   partition. Esc stops playback and returns to the launcher.
 
+## Beta 3 changes
+
+- Battery app and corner charge percentage; low and critical battery warnings.
+- Default-Cancel confirmation before manual shutdown or restart.
+- Refreshed Settings, Network, Wi-Fi, Power, Updates and About.
+- Update completion screen appears after the final successful update boot.
+- Standalone native KVMCast senders for Windows, macOS and Linux; see native/README.md.
+- Automated signed release and catalog activation. See BETA3-NOTES.md.
+
 ## Beta 2 interface improvements
 
 - Press F3 on Miracast for connection diagnostics while discovery continues.
@@ -135,7 +144,7 @@ Manual checks and installation remain available. Live USB sessions cannot
 update. See UPDATE-PROTOCOL.md for the A/B recovery and signing design.
 
 The staged Beta 1 image predates automatic installation. Beta 2 includes it.
-Neither draft nor catalog is publicly activated by the build workflow.
+Starting with Beta 3, the release workflow publishes the prerelease and activates the signed catalog only after all build, test and signature checks pass.
 
 ## External displays and Miracast (0.6)
 
