@@ -62,7 +62,7 @@ unsigned receiver_port(const std::string& host){int i=selected(deviceBox)-1;retu
 void choose_media(HWND parent){
     auto a=value(ip),p=value(pin);if(!kv::valid_pin(p)){report("Enter the eight-digit pairing code.");return;}
     wchar_t path[32768]{};OPENFILENAMEW dialog{};dialog.lStructSize=sizeof(dialog);dialog.hwndOwner=parent;
-    dialog.lpstrFilter=L"Images and WAV audio\0*.jpg;*.jpeg;*.png;*.wav\0All files\0*.*\0";
+    dialog.lpstrFilter=L"Images, audio and video\0*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.gif;*.wav;*.mp3;*.flac;*.ogg;*.mp4;*.mkv;*.webm\0All files\0*.*\0";
     dialog.lpstrFile=path;dialog.nMaxFile=static_cast<DWORD>(sizeof(path)/sizeof(path[0]));
     dialog.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
     if(GetOpenFileNameW(&dialog)){std::filesystem::path file(path);launch([a,p,file]{kv::share_media(a,p,file,stopping,report);});}

@@ -63,8 +63,8 @@ void share(GtkButton*,gpointer){
     std::string a=gtk_entry_get_text(GTK_ENTRY(ip)),p=gtk_entry_get_text(GTK_ENTRY(pin));
     if(!kv::valid_pin(p)){report("Enter the eight-digit pairing code.");return;}
     auto* dialog=gtk_file_chooser_dialog_new("Share media",GTK_WINDOW(win),GTK_FILE_CHOOSER_ACTION_OPEN,"Cancel",GTK_RESPONSE_CANCEL,"Share",GTK_RESPONSE_ACCEPT,nullptr);
-    auto* filter=gtk_file_filter_new();gtk_file_filter_set_name(filter,"Images and WAV audio");
-    for(auto* type:{"image/jpeg","image/png","audio/wav","audio/x-wav"})gtk_file_filter_add_mime_type(filter,type);
+    auto* filter=gtk_file_filter_new();gtk_file_filter_set_name(filter,"Images, audio and video");
+    for(auto* type:{"*.jpg","*.jpeg","*.png","*.webp","*.bmp","*.gif","*.wav","*.mp3","*.flac","*.ogg","*.mp4","*.mkv","*.webm"})gtk_file_filter_add_pattern(filter,type);
     gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dialog),filter);
     if(gtk_dialog_run(GTK_DIALOG(dialog))==GTK_RESPONSE_ACCEPT){gchar* f=gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));if(f){std::filesystem::path path(f);g_free(f);launch([a,p,path]{kv::share_media(a,p,path,stopping,report);});}}
     gtk_widget_destroy(dialog);

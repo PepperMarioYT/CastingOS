@@ -172,7 +172,7 @@ inline bool media_name_valid(const std::string& n){
     for(unsigned char c:n)if(!((c>='A'&&c<='Z')||(c>='a'&&c<='z')||(c>='0'&&c<='9')||c==' '||c=='_'||c=='-'||c=='.'))return false;
     auto ext=n.substr(n.find_last_of('.')==std::string::npos?n.size():n.find_last_of('.'));
     for(char& c:ext)if(c>='A'&&c<='Z')c=char(c+32);
-    return ext==".jpg"||ext==".jpeg"||ext==".png"||ext==".wav";
+    return ext==".jpg"||ext==".jpeg"||ext==".png"||ext==".webp"||ext==".bmp"||ext==".gif"||ext==".wav"||ext==".mp3"||ext==".flac"||ext==".ogg"||ext==".mp4"||ext==".mkv"||ext==".webm";
 }
 inline unsigned char media_reply(sock_type fd,std::atomic<bool>& stop,int seconds){
     auto end=std::chrono::steady_clock::now()+std::chrono::seconds(seconds);
@@ -187,10 +187,10 @@ inline unsigned char media_reply(sock_type fd,std::atomic<bool>& stop,int second
 template<class Status> void share_media(const std::string& host,const std::string& pin,const std::filesystem::path& path,std::atomic<bool>& stop,Status status,unsigned p=47569){
     if(!valid_pin(pin))throw std::runtime_error("Enter the eight-digit pairing code");
     std::string name=path.filename().u8string();
-    if(!media_name_valid(name))throw std::runtime_error("Choose a JPEG, PNG or WAV with a simple filename.");
+    if(!media_name_valid(name))throw std::runtime_error("Choose a supported media file with a simple filename.");
     std::string ext=path.extension().u8string();for(char& c:ext)if(c>='A'&&c<='Z')c=char(c+32);
     if(!std::filesystem::is_regular_file(path))throw std::runtime_error("Choose a regular media file.");
-    uint64_t size=std::filesystem::file_size(path),limit=ext==".wav"?512ull*1024*1024:4ull*1024*1024;
+    uint64_t size=std::filesystem::file_size(path),limit=(ext==".jpg"||ext==".jpeg"||ext==".png"||ext==".webp"||ext==".bmp"||ext==".gif")?16ull*1024*1024:512ull*1024*1024;
     if(size<12||size>limit)throw std::runtime_error("Media file is empty or too large.");
     std::ifstream file(path,std::ios::binary);if(!file)throw std::runtime_error("Could not read media file.");
     Socket socket(SOCK_STREAM);connect_to(socket,host,p);

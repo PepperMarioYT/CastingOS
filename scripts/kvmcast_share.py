@@ -13,7 +13,7 @@ from pathlib import Path
 
 PORT = 47569
 MAX = 512 * 1024 * 1024
-PHOTO_MAX = 4 * 1024 * 1024
+PHOTO_MAX = 16 * 1024 * 1024
 
 def share_media(host, pin, path, *, port=PORT, stop=None, status=print):
     if not re.fullmatch(r"[0-9]{8}", pin):
@@ -23,12 +23,12 @@ def share_media(host, pin, path, *, port=PORT, stop=None, status=print):
     ext = path.suffix.lower()
     if (not re.fullmatch(r"[A-Za-z0-9 _.-]{5,96}", name)
         or name.startswith((".", " ")) or ".." in name
-        or ext not in (".jpg", ".jpeg", ".png", ".wav")):
-        raise ValueError("Choose a JPEG, PNG or WAV with a simple filename (letters, numbers, spaces, dots, underscores, dashes).")
+        or ext not in (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".wav", ".mp3", ".flac", ".ogg", ".mp4", ".mkv", ".webm")):
+        raise ValueError("Choose a supported image, audio or video file with a simple filename (letters, numbers, spaces, dots, underscores, dashes).")
     stop = stop or threading.Event()
     with path.open("rb") as f:
         st = os.fstat(f.fileno())
-        if not stat.S_ISREG(st.st_mode) or not 12 <= st.st_size <= (MAX if ext == ".wav" else PHOTO_MAX):
+        if not stat.S_ISREG(st.st_mode) or not 12 <= st.st_size <= (PHOTO_MAX if ext in (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif") else MAX):
             raise ValueError("Media file is empty, not a regular file, or too large.")
         size = st.st_size
         with socket.create_connection((host, port), timeout=8) as conn:

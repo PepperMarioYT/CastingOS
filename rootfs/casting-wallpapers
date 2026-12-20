@@ -1,0 +1,51 @@
+#!/bin/sh
+# Download only the curated library, never arbitrary URLs or executable content.
+set -eu
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin LC_ALL=C
+dimensions() {
+    case "$1:$2" in *[!0-9:]*|:*|*:) return 1;; esac
+    [ "$1" -gt 0 ] && [ "$1" -le 8192 ] && [ "$2" -gt 0 ] && [ "$2" -le 8192 ] || return 1
+    a=$1 b=$2
+    while [ "$b" -ne 0 ]; do r=$((a%b)); a=$b; b=$r; done
+    w=$(($1/a)); h=$(($2/a)); factor=$(((1280+w-1)/w))
+    w=$((w*factor)); h=$((h*factor))
+    [ "$w" -le 4096 ] && [ "$h" -le 4096 ] || return 1
+    printf '%s %s\n' "$w" "$h"
+}
+if [ "${1:-}" = --dimensions ]; then dimensions "$2" "$3"; exit; fi
+[ "$#" -eq 2 ] || exit 1
+status=/run/casting-wallpapers.status
+report() { printf '%s\n' "$*" > "$status.tmp"; mv "$status.tmp" "$status"; }
+if ! size=$(dimensions "$1" "$2"); then report "Display shape is not supported by the wallpaper library."; exit 1; fi
+set -- $size
+w=$1 h=$2
+if [ ! -f /run/casting-installed ]; then report "Install Casting OS to save the wallpaper library."; exit 1; fi
+dest=/run/casting-state/wallpapers
+umask 077
+mkdir -p "$dest"
+[ "$(df -Pk "$dest" | awk 'END{print $4}')" -ge 65536 ] || { report "Not enough free storage."; exit 1; }
+tmp="$dest/.download-$$"
+mkdir "$tmp"
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+count=0 success=0
+while IFS='|' read -r group name url credit source; do
+    case "$group" in Nature|Space|Art) ;; *) exit 1;; esac
+    case "$url" in https://upload.wikimedia.org/wikipedia/commons/*) ;; *) exit 1;; esac
+    count=$((count+1))
+    report "Downloading $group ($count of 6)..."
+    if curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-redirs 3 --connect-timeout 10 --max-time 50 --max-filesize 16777216 --user-agent 'CastingOS/0.7 (https://github.com/PepperMarioYT/CastingOS)' "$url" -o "$tmp/source" &&
+       /bin/casting-photo crop "$w" "$h" < "$tmp/source" > "$tmp/picture.jpg"; then
+        mv "$tmp/picture.jpg" "$dest/$group - $name.jpg"
+        printf '%s\n%s\n' "$credit" "$source" > "$tmp/credit"
+        mv "$tmp/credit" "$dest/$group - $name.credit"
+        success=$((success+1))
+    fi
+    rm -f "$tmp/source" "$tmp/picture.jpg"
+done < /etc/casting-wallpapers
+if [ "$success" = 6 ]; then
+    printf '%s\n' "$size" > "$tmp/size"; mv "$tmp/size" "$dest/size"
+    report "All 6 wallpapers downloaded."; exit 0
+fi
+report "Downloaded $success of 6. Reconnect and retry."
+exit 1

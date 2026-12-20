@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory(dir=tmpdir) as t:
             assert sock.recv(1)==expected
     scenario(lambda p:request(p,'../Wall.png'))
     scenario(lambda p:request(p,'Wall.png',pin=b'87654321',expected=b'D'))
-    scenario(lambda p:request(p,'Wall.png',claimed=9*1024*1024))
+    scenario(lambda p:request(p,'Wall.png',claimed=17*1024*1024))
     scenario(lambda p:request(p,'Wall.exe'))
     scenario(lambda p:request(p,'Wall.png',payload=b'X'*32,approve=True))
     scenario(lambda p:request(p,'Wall.png',claimed=len(png)+2,approve=True))

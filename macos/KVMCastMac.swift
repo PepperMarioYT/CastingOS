@@ -318,11 +318,11 @@ func shareMedia(host: String, pin: String, url: URL, status: @escaping (String) 
     guard pin.utf8.count == 8, pin.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }) else { throw CastError.message("Enter the eight-digit pairing code.") }
     guard name.utf8.count >= 5, name.utf8.count <= 96, !name.hasPrefix("."), !name.hasPrefix(" "), !name.contains(".."),
           name.utf8.allSatisfy({ ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || [32,45,46,95].contains($0) }),
-          ["jpg","jpeg","png","wav"].contains(ext) else { throw CastError.message("Choose a JPEG, PNG or WAV with a simple filename.") }
+          ["jpg","jpeg","png","webp","bmp","gif","wav","mp3","flac","ogg","mp4","mkv","webm"].contains(ext) else { throw CastError.message("Choose a supported media file with a simple filename.") }
     let scope = url.startAccessingSecurityScopedResource()
     defer { if scope { url.stopAccessingSecurityScopedResource() } }
     let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-    guard values.isRegularFile == true, let size = values.fileSize, size >= 12, size <= (ext == "wav" ? 512 * 1024 * 1024 : 4 * 1024 * 1024) else {
+    guard values.isRegularFile == true, let size = values.fileSize, size >= 12, size <= (["jpg","jpeg","png","webp","bmp","gif"].contains(ext) ? 16 * 1024 * 1024 : 512 * 1024 * 1024) else {
         throw CastError.message("Media file is empty or too large.")
     }
     let f = try FileHandle(forReadingFrom: url); defer { try? f.close() }
@@ -410,7 +410,7 @@ struct SenderView: View {
             }
             Button {
                 let panel = NSOpenPanel()
-                panel.allowedContentTypes = [.jpeg, .png, .wav]
+                panel.allowedContentTypes = ["jpg","jpeg","png","webp","bmp","gif","wav","mp3","flac","ogg","mp4","mkv","webm"].compactMap { UTType(filenameExtension: $0) }
                 panel.canChooseDirectories = false;panel.allowsMultipleSelection = false
                 guard panel.runModal() == .OK, let url = panel.url else { return }
                 let address = host, code = pin
@@ -431,3 +431,4 @@ struct SenderView: View {
         WindowGroup { SenderView() }
     }
 }
+

@@ -132,7 +132,7 @@ class App(tk.Tk):
         host=self.host.get().strip();pin=self.pin.get().strip()
         if not host or not re.fullmatch(r"[0-9]{8}",pin):
             self.status.set("Enter the receiver address and its eight-digit pairing code.");return
-        path=filedialog.askopenfilename(title="Share media",filetypes=[("Media", "*.jpg *.jpeg *.png *.wav"),("All files","*")])
+        path=filedialog.askopenfilename(title="Share media",filetypes=[("Media", "*.jpg *.jpeg *.png *.webp *.bmp *.gif *.wav *.mp3 *.flac *.ogg *.mp4 *.mkv *.webm"),("All files","*")])
         if not path:return
         if not messagebox.askokcancel("Share media","Send this file to the selected receiver on your trusted local network? The receiver must approve it. The transfer is not encrypted."):return
         self.pin.set("");self.stop_event=threading.Event();self.set_running(True)

@@ -37,9 +37,11 @@
 #include "auto_update.h"
 #include "battery_state.h"
 #include "settings_model.h"
+#include "file_types.h"
+#include "local_photo.h"
 
 enum { W=854,H=480, MAX_INPUT=32 };
-enum page { SETUP, HOME, CAST_CONFIG, DIAG, INSTALL, POWER, ERROR, WIFI, DISPLAY_SETTINGS, NETWORK_SETTINGS, CLOCK_APP, SYSTEM_SETTINGS, LOCAL_MEDIA, MIRACAST_INFO, AUDIO_INFO, DEBUG_MODE, ABOUT_APP, WIFI_CONFIRM, MIRACAST_DRIVER, STANDBY, OOBE_HELLO, OOBE_LANGUAGE, OOBE_REGION, OOBE_ZONE, OOBE_NAME, OOBE_MODE, OOBE_FINISH, SHARE_DIALOG, AUDIO_SELECT, UPDATE_APP, MIRACAST_DIAG, BATTERY_APP, POWER_CONFIRM, UPDATED_APP, TIMEZONE_REGION, TIMEZONE_CITY };
+enum page { SETUP, HOME, CAST_CONFIG, DIAG, INSTALL, POWER, ERROR, WIFI, DISPLAY_SETTINGS, NETWORK_SETTINGS, CLOCK_APP, SYSTEM_SETTINGS, LOCAL_MEDIA, MIRACAST_INFO, AUDIO_INFO, DEBUG_MODE, ABOUT_APP, WIFI_CONFIRM, MIRACAST_DRIVER, STANDBY, OOBE_HELLO, OOBE_LANGUAGE, OOBE_REGION, OOBE_ZONE, OOBE_NAME, OOBE_MODE, OOBE_FINISH, SHARE_DIALOG, AUDIO_SELECT, UPDATE_APP, MIRACAST_DIAG, BATTERY_APP, POWER_CONFIRM, UPDATED_APP, TIMEZONE_REGION, TIMEZONE_CITY, WALLPAPER_LIBRARY, WALLPAPER_DOWNLOAD, OOBE_WALLPAPERS };
 enum icon { I_CAST,I_MEDIA,I_DRIVE,I_POWER,I_GEAR,I_INFO,I_WARN,I_TERM,I_WIFI,I_CLOCK,I_NETWORK,I_SCREEN,I_PLAY,I_BATTERY };
 typedef struct {char dev[16],model[43],token[65];unsigned long mib;} DiskChoice;
 typedef struct {
@@ -78,7 +80,9 @@ typedef struct {
     long long hello_start,osd_until;
     int share_phase,share_choice,share_action,share_progress,standby_style,brightness;
     enum page share_back;
-    bool share_available,wallpaper_requested;
+    bool share_available,wallpaper_requested,wall_download,wall_busy,wall_done,wall_library,wall_upgrade;
+    int wall_group;
+    char wall_status[100];
     char share_name[SHARE_NAME+1],share_peer[16],share_message[100],wallpaper_name[SHARE_NAME+1];
     uint64_t share_size;
     int update_action,update_percent,update_step,update_total;
@@ -398,13 +402,15 @@ static void update_clock(State *s){
     else{int off=s->utc_offset;snprintf(s->zone,sizeof s->zone,"UTC%s%02d:%02d",off<0?"-":"+",abs(off)/60,abs(off)%60);}
     strftime(s->date,sizeof s->date,"%a, %d %b %Y",&tm);
 }
+static const char *wall_groups[]={"Your pictures","Nature","Space","Art"};
 static void media_scan(State *s){
     s->media_count=s->media_index=0;s->media_message[0]=0;glob_t g={0};
-    if(glob("/run/media/*",0,NULL,&g)==0)for(size_t i=0;i<g.gl_pathc&&s->media_count<64;i++){
+    char pattern[100];if(s->wallpaper_select&&s->wall_group>0)snprintf(pattern,sizeof pattern,"/run/casting-state/wallpapers/%s - *",wall_groups[s->wall_group]);else strcpy(pattern,"/run/media/*");
+    if(glob(pattern,0,NULL,&g)==0)for(size_t i=0;i<g.gl_pathc&&s->media_count<64;i++){
         const char *p=g.gl_pathv[i],*name=strrchr(p,'/'),*ext=strrchr(p,'.');struct stat st;
         if(!name||!ext||lstat(p,&st)||!S_ISREG(st.st_mode)||strlen(name+1)>=256)continue;
-        if(strcasecmp(ext,".jpg")&&strcasecmp(ext,".jpeg")&&strcasecmp(ext,".wav")&&strcasecmp(ext,".png"))continue;
-        if(s->wallpaper_select&&!strcasecmp(ext,".wav"))continue;
+        if(file_kind(name+1)==FILE_UNKNOWN)continue;
+        if(s->wallpaper_select&&file_kind(name+1)!=FILE_IMAGE)continue;
         strcpy(s->media_names[s->media_count++],name+1);
     }globfree(&g);
 }
@@ -452,6 +458,7 @@ static const char *setting_value(const State *s,enum settings_option id,char *b,
     case SO_RTC:return onoff(s->rtc_sync);
     case SO_SYNC:return s->clock_requested?"Waiting":"Sync";
     case SO_STYLE:return standby_names[s->standby_style];
+    case SO_DOWNLOAD_WALLPAPERS:return "Open";
     case SO_WALLPAPER:return s->wallpaper_name[0]?"Custom":"None";
     case SO_CLEAR_WALLPAPER:return "Clear";
     case SO_WALL_DIM:snprintf(b,n,"%d%%",s->wallpaper_brightness);return b;
@@ -642,6 +649,14 @@ static void oobe_list(const char *title,int count,int selected,const char *const
     for(int i=start;i<count&&i<start+5;i++){int y=133+(i-start)*53;if(i==selected)rect(120,y-7,614,45,224);center(y,labels[i],3,i==selected?0:190);}
     center(440,"Up / Down choose / Enter continue / Esc back",2,150);
 }
+static void render_wall_download(const State *s){
+    center(64,"Wallpaper library",4,245);draw_icon(I_SCREEN,W/2,163,215);
+    center(235,"Nature / Space / Art",3,245);
+    center(279,"Six pictures, fitted to your display.",2,175);
+    const char *message=s->wall_status[0]?s->wall_status:s->wall_busy?"Downloading...":!s->state_available?"Available after installation.":!s->address[0]?"Connect to a network to download.":"Download optional wallpapers from Wikimedia Commons.";
+    fit_text(78,334,message,698,2,195);
+    center(440,s->wall_busy?"Esc cancel":s->wall_done?"Enter continue / Esc back":"Enter download / Esc skip",2,155);
+}
 static void render_setup(const State *s){
     const char **titles=oobe_titles[s->language];
     if(s->page==OOBE_HELLO){draw_icon(I_CAST,W/2,190,245);center(263,hello[s->hello_index],4,245);center(311,begin_text[s->hello_index],2,185);return;}
@@ -649,6 +664,7 @@ static void render_setup(const State *s){
     if(s->page==OOBE_REGION){const char *list[280];for(int i=0;i<region_count;i++)list[i]=regions[i].name;oobe_list(titles[1],region_count,s->region_choice,list);return;}
     if(s->page==OOBE_ZONE){const char *list[500];int count=region_zones(s->region_choice);for(int i=0;i<count;i++)list[i]=zones[zone_for(s->region_choice,i)].city;if(!count){list[0]="UTC";count=1;}oobe_list(titles[2],count,s->zone_choice,list);return;}
     if(s->page==OOBE_NAME){center(64,titles[3],4,245);outline(120,205,614,58,1,170);center(222,s->name_input,3,245);center(310,"This name appears when sending content.",2,175);center(440,"Type name / Enter continue / Esc back",2,150);return;}
+    if(s->page==OOBE_WALLPAPERS){render_wall_download(s);return;}
     if(s->page==OOBE_MODE){oobe_list("Preferred casting mode",2,s->pending,modes);return;}
     draw_icon(I_CAST,W/2,190,245);center(263,titles[4],4,245);center(311,"Press Enter to finish",2,185);
     if(s->install_status[0])fit_text(65,360,s->install_status,724,2,190);
@@ -840,17 +856,19 @@ static void render_body(const State *s){
             draw_tint=s->share_phase==SHARE_ERROR?2:0;center(267,s->share_message,3,230);draw_tint=0;
             center(420,"Enter or Esc to close",2,155);
         }break;}
+    case WALLPAPER_LIBRARY:oobe_list("Choose wallpaper library",4,s->wall_group,wall_groups);break;
+    case WALLPAPER_DOWNLOAD:render_wall_download(s);break;
     case LOCAL_MEDIA: center(62,s->wallpaper_select?"Choose wallpaper":"Media Player",4,245);
-        if(!s->media_count){center(193,"No saved media",3,220);center(246,"Send JPEG, PNG or stereo PCM WAV",2,180);center(286,"Use Share media in the KVMCast sender",2,160);}
+        if(!s->media_count){center(193,s->wallpaper_select?"No pictures in this library":"No saved media",3,220);if(s->wallpaper_select&&s->wall_group>0){center(246,"Download wallpaper library in Personalization",2,180);}else{center(246,"Send pictures, audio or video",2,180);center(286,"Use Share media in the KVMCast sender",2,160);}}
         else{int start=(s->media_index/6)*6;
             for(int i=start;i<s->media_count&&i<start+6;i++){int y=130+(i-start)*42;if(i==s->media_index)rect(85,y-5,684,37,220);fit_text(102,y,s->media_names[i],650,2,i==s->media_index?0:215);}
-            if(s->media_playing)center(389,"Playing WAV - Esc stop",2,200);}
+            if(s->media_playing)center(389,"Playing media - Esc stop",2,200);}
         if(s->media_message[0])fit_text(90,400,s->media_message,674,2,175);
         center(441,s->wallpaper_select?"Enter choose / F5 refresh / Esc back":"Enter open / W wallpaper / F5 refresh / Esc back",2,145);break;
     case TIMEZONE_REGION:{const char *labels[region_count];for(int i=0;i<region_count;i++)labels[i]=regions[i].name;oobe_list("Time zone: choose region",region_count,s->region_choice,labels);break;}
     case TIMEZONE_CITY:{int count=region_zones(s->region_choice);const char *labels[zone_count];for(int i=0;i<count;i++)labels[i]=zones[zone_for(s->region_choice,i)].city;oobe_list("Time zone: choose city",count,s->zone_choice,labels);break;}
     case WIFI:render_wifi(&s->wifi,s->setup_active);break;
-    case OOBE_HELLO:case OOBE_LANGUAGE:case OOBE_REGION:case OOBE_ZONE:case OOBE_NAME:case OOBE_MODE:case OOBE_FINISH:render_setup(s);break;
+    case OOBE_HELLO:case OOBE_LANGUAGE:case OOBE_REGION:case OOBE_ZONE:case OOBE_NAME:case OOBE_WALLPAPERS:case OOBE_MODE:case OOBE_FINISH:render_setup(s);break;
     case STANDBY:{
         bool pair=s->standby_pairing&&s->mode==1&&s->receiver_active&&s->address[0];
         if(s->standby_style==0){draw_icon(I_CAST,W/2,190,170);center(263,"Standby",4,225);center(310,s->connected?"Connected":s->mode==0?"Miracast":"Ready to connect",2,165);}
@@ -996,11 +1014,11 @@ static void render_screen_motion(const State *s){
     render_corner_clock(s,210);render_osd(s);
     draw_dx=dx;draw_alpha=alpha;draw_tint=accent;
 }
-static bool load_wallpaper(const char *name){
+static bool load_wallpaper(const char *name,bool library){
     wallpaper_ready=false;if(!name[0]||!share_name_valid(name))return false;
-    const char *ext=strrchr(name,'.');if(!ext||!strcasecmp(ext,".wav"))return false;
-    char path[160];snprintf(path,sizeof path,"/run/media/%s",name);
-    Kvc image;kvc_init(&image);if(!kvc_local_jpeg(&image,path)){kvc_stop(&image);return false;}
+    const char *ext=strrchr(name,'.');if(!ext||file_kind(name)!=FILE_IMAGE)return false;
+    char path[160];snprintf(path,sizeof path,library?"/run/casting-state/wallpapers/%s":"/run/media/%s",name);
+    Kvc image;kvc_init(&image);if(!local_photo(&image,path)){kvc_stop(&image);return false;}
     unsigned cw=image.width,ch=image.height;
     if((uint64_t)cw*rh>(uint64_t)ch*rw)cw=(unsigned)((uint64_t)ch*rw/rh);else ch=(unsigned)((uint64_t)cw*rh/rw);
     unsigned ox=(image.width-cw)/2,oy=(image.height-ch)/2;
@@ -1010,7 +1028,7 @@ static bool load_wallpaper(const char *name){
     }
     kvc_stop(&image);wallpaper_ready=true;return true;
 }
-static void state_init(State *s,bool live){memset(s,0,sizeof *s);s->live=live;s->page=live?SETUP:HOME;s->boot=-1;s->mode=1;s->clock_visible=true;s->clock_24=true;s->discovery_on=true;s->volume=75;s->wifi_bars=-1;s->battery=-1;s->battery_health=-1;s->standby_seconds=120;s->brightness=-1;strcpy(s->release_label,"0.7-beta6");s->settings_group=-1;s->rtc_sync=true;s->boot_animation=true;s->start_receiver=true;s->receiver_enabled=true;s->allow_sharing=true;s->standby_pairing=true;s->status_battery=true;s->status_network=true;s->status_audio=true;s->status_cast=true;s->wallpaper_brightness=30;s->about_return=SYSTEM_SETTINGS;s->cast_return=HOME;strcpy(s->region_code,"US");s->output_count=1;s->system_sounds=true;s->auto_time=true;s->auto_update=true;strcpy(s->receiver_name,"Casting OS");strcpy(s->wfd_status,"Enter to start Wi-Fi Direct discovery");update_clock(s);s->has_network=network_present();s->cores=(int)sysconf(_SC_NPROCESSORS_ONLN);FILE *f=fopen("/proc/meminfo","r");if(f){unsigned kb=0;if(fscanf(f,"MemTotal: %u kB",&kb)==1)s->ram_mib=kb/1024;fclose(f);}}
+static void state_init(State *s,bool live){memset(s,0,sizeof *s);s->live=live;s->page=live?SETUP:HOME;s->boot=-1;s->mode=1;s->clock_visible=true;s->clock_24=true;s->discovery_on=true;s->volume=75;s->wifi_bars=-1;s->battery=-1;s->battery_health=-1;s->standby_seconds=120;s->brightness=-1;strcpy(s->release_label,"0.7-beta7");s->settings_group=-1;s->rtc_sync=true;s->boot_animation=true;s->start_receiver=true;s->receiver_enabled=true;s->allow_sharing=true;s->standby_pairing=true;s->status_battery=true;s->status_network=true;s->status_audio=true;s->status_cast=true;s->wallpaper_brightness=30;s->about_return=SYSTEM_SETTINGS;s->cast_return=HOME;strcpy(s->region_code,"US");s->output_count=1;s->system_sounds=true;s->auto_time=true;s->auto_update=true;strcpy(s->receiver_name,"Casting OS");strcpy(s->wfd_status,"Enter to start Wi-Fi Direct discovery");update_clock(s);s->has_network=network_present();s->cores=(int)sysconf(_SC_NPROCESSORS_ONLN);FILE *f=fopen("/proc/meminfo","r");if(f){unsigned kb=0;if(fscanf(f,"MemTotal: %u kB",&kb)==1)s->ram_mib=kb/1024;fclose(f);}}
 static bool settings_key(State *s,unsigned key){
     bool enter=key==KEY_ENTER||key==KEY_KPENTER;
     int d=key==KEY_LEFT?-1:1;
@@ -1054,7 +1072,8 @@ static bool settings_key(State *s,unsigned key){
     case SO_RTC:s->rtc_sync=!s->rtc_sync;snprintf(s->rtc_status,sizeof s->rtc_status,"Hardware clock sync: %s",onoff(s->rtc_sync));break;
     case SO_SYNC:if(enter){s->clock_requested=true;s->page=CLOCK_APP;}break;
     case SO_STYLE:s->standby_style=cycle_value(s->standby_style,STANDBY_STYLE_COUNT,d);break;
-    case SO_WALLPAPER:if(enter){s->wallpaper_select=true;s->page=LOCAL_MEDIA;media_scan(s);}break;
+    case SO_WALLPAPER:if(enter){s->wallpaper_select=true;s->wall_group=0;s->page=WALLPAPER_LIBRARY;}break;
+    case SO_DOWNLOAD_WALLPAPERS:if(enter){s->page=WALLPAPER_DOWNLOAD;s->wall_done=false;s->wall_upgrade=false;s->wall_status[0]=0;}break;
     case SO_CLEAR_WALLPAPER:if(enter){s->wallpaper_name[0]=0;wallpaper_ready=false;}break;
     case SO_WALL_DIM:s->wallpaper_brightness+=d*10;if(s->wallpaper_brightness<0)s->wallpaper_brightness=0;if(s->wallpaper_brightness>100)s->wallpaper_brightness=100;break;
     case SO_CORNER_CLOCK:s->clock_visible=!s->clock_visible;break;
@@ -1095,15 +1114,23 @@ static bool handle(State *s,unsigned key){
     if(s->driver_switching||s->install_busy)return true;
     bool enter=key==KEY_ENTER||key==KEY_KPENTER;
     int direction=(key==KEY_UP||key==KEY_LEFT)?-1:(key==KEY_DOWN||key==KEY_RIGHT)?1:0;
+    if(s->page==OOBE_WALLPAPERS||s->page==WALLPAPER_DOWNLOAD){
+        if(key==KEY_ESC||(enter&&s->wall_done)){
+            s->wall_download=false;s->wall_busy=false;s->wall_status[0]=0;s->wall_done=false;
+            s->page=s->setup_active?OOBE_MODE:s->wall_upgrade?HOME:SYSTEM_SETTINGS;s->wall_upgrade=false;return true;
+        }
+        if(enter&&!s->wall_busy){if(!s->state_available)strcpy(s->wall_status,"Install Casting OS first.");else if(!s->address[0])strcpy(s->wall_status,"Connect to Wi-Fi or Ethernet first.");else{s->wall_download=true;s->wall_busy=true;s->wall_status[0]=0;}return true;}
+        return true;
+    }
     if(s->setup_active&&s->page!=WIFI){switch(s->page){
         case OOBE_HELLO:if(enter){s->page=OOBE_LANGUAGE;return true;}break;
         case OOBE_LANGUAGE:if(direction){s->language=(s->language+LANG_COUNT+direction)%LANG_COUNT;return true;}if(enter){s->region_choice=region_find(s->region_code);s->page=OOBE_REGION;return true;}if(key==KEY_ESC){s->page=OOBE_HELLO;return true;}break;
         case OOBE_REGION:if(direction){s->region_choice=(s->region_choice+region_count+direction)%region_count;return true;}
             if(enter){snprintf(s->region_code,3,"%s",regions[s->region_choice].code);s->zone_choice=0;int n=region_zones(s->region_choice);for(int i=0;i<n;i++)if(!strcmp(zones[zone_for(s->region_choice,i)].tz,"America/New_York"))s->zone_choice=i;s->page=OOBE_ZONE;return true;}if(key==KEY_ESC){s->page=OOBE_LANGUAGE;return true;}break;
         case OOBE_ZONE:{int n=region_zones(s->region_choice);if(direction&&n){s->zone_choice=(s->zone_choice+n+direction)%n;return true;}if(enter){int z=zone_for(s->region_choice,s->zone_choice);snprintf(s->tz_name,sizeof s->tz_name,"%s",z>=0?zones[z].tz:"UTC");update_clock(s);s->page=WIFI;wifi_ui_open(&s->wifi);return true;}if(key==KEY_ESC){s->page=OOBE_REGION;return true;}break;}
-        case OOBE_NAME:{size_t n=strlen(s->name_input);if(enter&&n){snprintf(s->receiver_name,sizeof s->receiver_name,"%s",s->name_input);s->pending=1;s->page=OOBE_MODE;return true;}if(key==KEY_ESC){s->page=WIFI;wifi_ui_open(&s->wifi);return true;}if(key==KEY_BACKSPACE&&n){s->name_input[n-1]=0;return true;}
+        case OOBE_NAME:{size_t n=strlen(s->name_input);if(enter&&n){snprintf(s->receiver_name,sizeof s->receiver_name,"%s",s->name_input);s->pending=1;s->wall_done=false;s->page=OOBE_WALLPAPERS;return true;}if(key==KEY_ESC){s->page=WIFI;wifi_ui_open(&s->wifi);return true;}if(key==KEY_BACKSPACE&&n){s->name_input[n-1]=0;return true;}
             char c=0;const char *top="qwertyuiop",*mid="asdfghjkl",*low="zxcvbnm";if(key>=KEY_Q&&key<=KEY_P)c=top[key-KEY_Q];else if(key>=KEY_A&&key<=KEY_L)c=mid[key-KEY_A];else if(key>=KEY_Z&&key<=KEY_M)c=low[key-KEY_Z];else if(key>=KEY_1&&key<=KEY_0)c="1234567890"[key-KEY_1];else if(key==KEY_SPACE)c=' ';else if(key==KEY_MINUS)c='-';if(c&&n<24){s->name_input[n]=c;s->name_input[n+1]=0;}return true;}
-        case OOBE_MODE:if(direction){s->pending=1-s->pending;return true;}if(enter){s->mode=s->pending;s->page=OOBE_FINISH;return true;}if(key==KEY_ESC){s->page=OOBE_NAME;return true;}break;
+        case OOBE_MODE:if(direction){s->pending=1-s->pending;return true;}if(enter){s->mode=s->pending;s->page=OOBE_FINISH;return true;}if(key==KEY_ESC){s->page=OOBE_WALLPAPERS;return true;}break;
         case OOBE_FINISH:if(enter){s->setup_done=true;if(!settings_store(s)){s->setup_done=false;strcpy(s->install_status,"Could not save setup. Check storage and try again.");return true;}s->setup_active=false;s->page=HOME;s->index=0;name_save(s);return true;}if(key==KEY_ESC){s->page=OOBE_MODE;return true;}break;
         default:break;
     }return false;}
@@ -1111,7 +1138,7 @@ static bool handle(State *s,unsigned key){
     if(s->page==UPDATED_APP){
         if(enter||key==KEY_ESC){
             if(unlink("/run/casting-state/updates/updated-notice")!=0&&errno!=ENOENT){strcpy(s->notice_message,"Could not save acknowledgement. Try again.");return true;}
-            sync();s->page=HOME;s->index=0;s->notice_message[0]=0;return true;
+            sync();s->page=HOME;s->index=0;s->notice_message[0]=0;if(!strcmp(s->release_label,"0.7-beta7")&&access("/run/casting-state/wallpapers/size",F_OK)){s->wall_upgrade=true;s->wall_done=false;s->page=WALLPAPER_DOWNLOAD;}return true;
         }return false;
     }
     if(s->page==POWER_CONFIRM){
@@ -1251,14 +1278,18 @@ static bool handle(State *s,unsigned key){
             else if(s->wfd_phase==WFD_IDLE||s->wfd_phase==WFD_ERROR||s->wfd_phase==WFD_FINISHED)s->wfd_start=true;
             return true;
         }break;
+    case WALLPAPER_LIBRARY:
+        if(direction){s->wall_group=cycle_value(s->wall_group,4,direction);return true;}
+        if(enter){s->wallpaper_select=true;s->page=LOCAL_MEDIA;media_scan(s);return true;}
+        if(key==KEY_ESC){s->wallpaper_select=false;s->page=SYSTEM_SETTINGS;return true;}break;
     case LOCAL_MEDIA:
-        if(key==KEY_ESC){if(s->media_show||s->media_playing){s->media_show=s->media_playing=false;}else{s->page=s->wallpaper_select?SYSTEM_SETTINGS:HOME;s->wallpaper_select=false;}return true;}
+        if(key==KEY_ESC){if(s->media_show||s->media_playing){s->media_show=s->media_playing=false;}else{s->page=s->wallpaper_select?WALLPAPER_LIBRARY:HOME;s->wallpaper_select=false;}return true;}
         if(s->media_show||s->media_playing)break;
         if(key==KEY_F5){media_scan(s);return true;}
         if(s->media_count&&(key==KEY_UP||key==KEY_DOWN)){s->media_index=(s->media_index+s->media_count+(key==KEY_UP?-1:1))%s->media_count;return true;}
         if(s->media_count&&(key==KEY_W||(enter&&s->wallpaper_select))){const char *n=s->media_names[s->media_index];const char *ext=strrchr(n,'.');
-            if(share_name_valid(n)&&ext&&strcasecmp(ext,".wav")){snprintf(s->wallpaper_name,sizeof s->wallpaper_name,"%.96s",n);s->wallpaper_requested=true;if(s->wallpaper_select){s->wallpaper_select=false;s->page=SYSTEM_SETTINGS;}}
-            else{strcpy(s->media_message,"Choose a JPEG or PNG picture");}return true;}
+            if(share_name_valid(n)&&ext&&file_kind(n)==FILE_IMAGE){snprintf(s->wallpaper_name,sizeof s->wallpaper_name,"%.96s",n);s->wall_library=s->wallpaper_select&&s->wall_group>0;s->wallpaper_requested=true;if(s->wallpaper_select){s->wallpaper_select=false;s->page=SYSTEM_SETTINGS;}}
+            else{strcpy(s->media_message,"Choose an image file");}return true;}
         if(s->media_count&&key==KEY_ENTER){s->media_requested=true;return true;}break;
     case ERROR:
         if(key==KEY_ENTER||key==KEY_KPENTER){s->page=HOME;s->back=HOME;if(s->live)s->live_entered=true;return true;}
@@ -1294,7 +1325,7 @@ static bool handle(State *s,unsigned key){
         if(s->install_stage==5&&enter){s->install_stage=0;s->install_scan=true;return true;}
         if(key==KEY_ESC){s->page=s->back;return true;}break;
     case BATTERY_APP:if(key==KEY_ESC){s->page=s->battery_return;return true;}break;
-    case POWER_CONFIRM:case UPDATED_APP:case UPDATE_APP:case SHARE_DIALOG:case STANDBY:case OOBE_HELLO:case OOBE_LANGUAGE:case OOBE_REGION:case OOBE_ZONE:case OOBE_NAME:case OOBE_MODE:case OOBE_FINISH:break;
+    case POWER_CONFIRM:case UPDATED_APP:case UPDATE_APP:case SHARE_DIALOG:case STANDBY:case OOBE_HELLO:case OOBE_LANGUAGE:case OOBE_REGION:case OOBE_ZONE:case OOBE_NAME:case OOBE_WALLPAPERS:case WALLPAPER_DOWNLOAD:case OOBE_MODE:case OOBE_FINISH:break;
 
     }
     return false;
@@ -1859,9 +1890,9 @@ int main(int argc,char **argv){
     s.fw=(int)d.v.xres;s.fh=(int)d.v.yres;memcpy(s.graphics,d.f.id,16);s.graphics[16]=0;s.boot=85;render(&s);present(&d);kms_flush(&ks,0);
     struct pollfd fds[MAX_INPUT+7];int n=open_inputs(fds);s.input_count=n;
     s.boot=98;render(&s);present(&d);kms_flush(&ks,0);
-    Kvc k,local;kvc_init(&k);kvc_init(&local);MediaShare share;share_init(&share);kvc_set_display(&k,d.v.xres,d.v.yres);WfdClient wfd;wfd_init(&wfd);
+    Kvc k,local;kvc_init(&k);kvc_init(&local);MediaShare share;share_init(&share);kvc_set_display(&k,d.v.xres,d.v.yres);WfdClient wfd,files;wfd_init(&wfd);wfd_init(&files);
     uint64_t display_sig=kms_signature();long long display_check=kvc_now();bool display_suspended=false,aux_dirty=true,old_mirror=s.mirror;
-    long long stat_time=kvc_now();unsigned stat_frames=0;pid_t wav_pid=0,audio_test_pid=0,debug_pid=0;long long clock_minute=time(NULL)/60;int nl=address_socket();bool video=false,foreground=true;
+    long long stat_time=kvc_now();unsigned stat_frames=0;pid_t wall_pid=0,wav_pid=0,audio_test_pid=0,debug_pid=0;long long clock_minute=time(NULL)/60;int nl=address_socket();bool video=false,foreground=true;
     bool ctrl[MAX_INPUT]={0},alt[MAX_INPUT]={0},shift[MAX_INPUT]={0},caps=false;
     long long clock_due=0,clock_started=0,retry_due=0;bool old_video=false,old_connected=false;char clock_address[16]={0};bool clock_manual=false;
     ScreenKey last_key=screen_key(&s);MenuMotion menu={0};CastMotion cast={0};State shown=s;
@@ -1896,7 +1927,7 @@ int main(int argc,char **argv){
         bool moving=!(s.reduced_motion||s.performance)&&(video?cast.stage!=CAST_STILL:menu.duration!=0);
         long long next=video?cast.next:menu.next;
         int animation_wait=next<=now?0:next-now>FRAME_MS?FRAME_MS:(int)(next-now);
-        int rc=poll(fds,(nfds_t)n+7,!foreground||display_suspended?100:moving?animation_wait:(s.page==UPDATE_APP&&s.update_busy)?100:share.phase!=SHARE_IDLE&&share.phase<=SHARE_TRANSFER?100:wfd.pid>0?30:driver_pid>0?100:s.page==DEBUG_MODE?100:s.page==WIFI?250:s.wifi.pid>0?500:k.client>=0||wav_pid>0||audio_test_pid>0||s.page==AUDIO_INFO?500:1000);if(rc<0){if(errno==EINTR)continue;break;}
+        int rc=poll(fds,(nfds_t)n+7,!foreground||display_suspended?100:moving?animation_wait:(s.page==UPDATE_APP&&s.update_busy)?100:share.phase!=SHARE_IDLE&&share.phase<=SHARE_TRANSFER?100:(wfd.pid>0||files.pid>0)?30:(driver_pid>0||wall_pid>0)?100:s.page==DEBUG_MODE?100:s.page==WIFI?250:s.wifi.pid>0?500:k.client>=0||wav_pid>0||audio_test_pid>0||s.page==AUDIO_INFO?500:1000);if(rc<0){if(errno==EINTR)continue;break;}
         bool vt_changed=false;
         if(fds[n+3].revents&POLLIN){
             struct signalfd_siginfo info;
@@ -2123,19 +2154,33 @@ int main(int argc,char **argv){
         }
 
         if(time(NULL)/60!=clock_minute){clock_minute=time(NULL)/60;update_clock(&s);aux_dirty=true;if(!video&&(s.clock_visible||s.page==CLOCK_APP||s.page==STANDBY||s.page==SYSTEM_SETTINGS))changed=true;}
+        if(s.wall_download&&s.update_busy){s.wall_download=false;s.wall_busy=false;strcpy(s.wall_status,"Wait for the system update to finish.");changed=true;}
+        if(s.wall_download){
+            s.wall_download=false;unlink("/run/casting-wallpapers.status");
+            char w[16],h[16];snprintf(w,sizeof w,"%d",s.fw);snprintf(h,sizeof h,"%d",s.fh);
+            wall_pid=fork();if(!wall_pid){setpgid(0,0);execl("/bin/casting-wallpapers","casting-wallpapers",w,h,(char*)NULL);_exit(127);}
+            if(wall_pid>0)setpgid(wall_pid,wall_pid);else{s.wall_busy=false;strcpy(s.wall_status,"Could not start download.");}changed=true;
+        }
+        if(wall_pid>0){
+            bool allowed=s.wall_busy&&(s.page==WALLPAPER_DOWNLOAD||s.page==OOBE_WALLPAPERS)&&!s.connected&&!s.update_busy;
+            int status=0;pid_t r=waitpid(wall_pid,&status,WNOHANG);
+            if(r==0&&!allowed){kill(-wall_pid,SIGTERM);waitpid(wall_pid,&status,0);r=wall_pid;}
+            char message[100];if(read_line("/run/casting-wallpapers.status",message,sizeof message)&&strcmp(s.wall_status,message)){strcpy(s.wall_status,message);changed=true;}
+            if(r!=0){wall_pid=0;s.wall_busy=false;s.wall_done=allowed&&r>0&&WIFEXITED(status)&&WEXITSTATUS(status)==0;changed=true;if(!s.wall_done&&!s.wall_status[0])strcpy(s.wall_status,"Download interrupted. Retry when connected.");}
+        }
         if(s.wallpaper_requested||(!wallpaper_ready&&s.wallpaper_name[0]&&s.page==STANDBY)){
             s.wallpaper_requested=false;
-            if(load_wallpaper(s.wallpaper_name)){strcpy(s.media_message,"Standby wallpaper updated");}
+            if(load_wallpaper(s.wallpaper_name,s.wall_library)){strcpy(s.media_message,"Standby wallpaper updated");}
             else{s.wallpaper_name[0]=0;strcpy(s.media_message,"Picture could not be opened");}
             changed=true;
         }
         if(s.media_requested){
             s.media_requested=false;char path[300];snprintf(path,sizeof path,"/run/media/%s",s.media_names[s.media_index]);
-            const char *ext=strrchr(path,'.');s.media_message[0]=0;
-            if(ext&&!strcasecmp(ext,".wav")){
-                if(k.authenticated||s.mode==0)snprintf(s.media_message,sizeof s.media_message,"Disconnect casting before playing local audio");
-                else{wav_pid=fork();if(wav_pid==0){execl("/bin/casting-audio","casting-audio","--wav",path,(char *)NULL);_exit(127);}s.media_playing=wav_pid>0;if(!s.media_playing)snprintf(s.media_message,sizeof s.media_message,"Playback could not start");}
-            }else{s.media_show=kvc_local_jpeg(&local,path);if(!s.media_show)snprintf(s.media_message,sizeof s.media_message,"Cannot open photo (max 1280 x 1024)");}
+            enum FileKind kind=file_kind(path);s.media_message[0]=0;
+            if(kind==FILE_AUDIO||kind==FILE_VIDEO){
+                if(k.authenticated||s.mode==0)snprintf(s.media_message,sizeof s.media_message,"Disconnect casting before playing local media");
+                else{s.media_playing=files_start(&files,path);if(!s.media_playing)strcpy(s.media_message,"Playback could not start");}
+            }else{s.media_show=local_photo(&local,path);if(!s.media_show)strcpy(s.media_message,"Picture could not be opened");}
             changed=true;
         }
         if(s.audio_requested){
@@ -2155,6 +2200,11 @@ int main(int argc,char **argv){
         if(wav_pid>0){
             if(!s.media_playing||s.page!=LOCAL_MEDIA||k.authenticated||s.mode==0){kill(wav_pid,SIGKILL);waitpid(wav_pid,NULL,0);wav_pid=0;s.media_playing=false;}
             else{int status;pid_t ret=waitpid(wav_pid,&status,WNOHANG);if(ret==wav_pid){wav_pid=0;s.media_playing=false;snprintf(s.media_message,sizeof s.media_message,WIFEXITED(status)&&WEXITSTATUS(status)==0?"Playback finished":"WAV unsupported or no audio device");changed=true;}}
+        }
+        if(files.shared){
+            if(!s.media_playing||s.page!=LOCAL_MEDIA||k.authenticated||s.mode==0){wfd_stop(&files);s.media_playing=false;changed=true;}
+            else {changed|=wfd_tick(&files,(unsigned)s.volume,s.muted);
+                if(files.phase==WFD_ERROR||files.phase==WFD_FINISHED){snprintf(s.media_message,sizeof s.media_message,"%.99s",files.status);wfd_stop(&files);s.media_playing=false;changed=true;}}
         }
         if(!s.media_show&&local.rgb){kvc_disconnect(&local);}
         if(!video&&k.frames!=s.frames&&s.page==HOME&&s.index==0){
@@ -2188,8 +2238,8 @@ int main(int argc,char **argv){
         }
         if(!s.auto_time&&clock_pid<=0&&!s.time_status[0])strcpy(s.time_status,"Automatic time disabled");
         if(chime_pid>0&&waitpid(chime_pid,NULL,WNOHANG)==chime_pid)chime_pid=0;
-        if((k.audio_pid>0||s.mode==0||wav_pid>0||audio_test_pid>0||s.muted||!s.system_sounds)&&chime_pid>0)stop_helper(&chime_pid);
-        if(s.connected!=old_connected){if(s.system_sounds&&!s.muted&&s.volume>0&&s.mode==1&&k.audio_pid<=0&&wav_pid<=0&&audio_test_pid<=0&&chime_pid<=0)chime_pid=start_helper("/bin/casting-audio",s.connected?"--connect-chime":"--disconnect-chime");old_connected=s.connected;}
+        if((k.audio_pid>0||s.mode==0||s.media_playing||wav_pid>0||audio_test_pid>0||s.muted||!s.system_sounds)&&chime_pid>0)stop_helper(&chime_pid);
+        if(s.connected!=old_connected){if(s.system_sounds&&!s.muted&&s.volume>0&&s.mode==1&&!s.media_playing&&k.audio_pid<=0&&wav_pid<=0&&audio_test_pid<=0&&chime_pid<=0)chime_pid=start_helper("/bin/casting-audio",s.connected?"--connect-chime":"--disconnect-chime");old_connected=s.connected;}
         if(s.mode==1&&!k.authenticated){if(video){video=false;changed=true;}stat_frames=0;stat_bytes=0;stat_time=kvc_now();s.fps10=0;}
         long long tick=kvc_now();if((k.authenticated||(s.mode==0&&wfd.width))&&tick-stat_time>=1000){unsigned total=s.mode==0?wfd.frames:k.frames;s.fps10=total>=stat_frames?(unsigned)((uint64_t)(total-stat_frames)*10000/(tick-stat_time)):0;stat_frames=total;s.bitrate=k.bytes>=stat_bytes?(unsigned)((k.bytes-stat_bytes)*8/(tick-stat_time)):0;stat_bytes=k.bytes;stat_time=tick;s.cpu_percent=cpu_load();}
         now_foreground=ui_foreground(tty);
@@ -2207,7 +2257,7 @@ int main(int argc,char **argv){
             .idle=s.mode==1&&!s.connected&&k.client<0&&!k.authenticated&&!video&&wfd.pid<=0&&
                   share.client<0&&share.phase==SHARE_IDLE&&!s.media_show&&!s.media_playing&&
                   wav_pid<=0&&audio_test_pid<=0&&debug_pid<=0&&driver_pid<=0&&install_pid<=0&&
-                  !s.driver_switching&&!s.install_busy&&!s.power_requested&&!s.setup_active,
+                  !s.driver_switching&&!s.install_busy&&!s.power_requested&&!s.setup_active&&wall_pid<=0,
             .online=s.address[0]!=0,.power_ok=!s.battery_present||s.external_power,
             .worker_free=!update_pid&&!s.update_action&&!s.update_busy,.unblocked=!s.update_paused
         };
@@ -2267,6 +2317,9 @@ int main(int argc,char **argv){
                         if(video_alpha==255){cast.stage=CAST_STILL;}video_alpha=255;cast.next=tick+FRAME_MS;
                     }
                 }
+            }else if(s.media_playing&&files.width){
+                if(files.frame_ready||changed||aux_dirty){present_rgb(&d,files.rgb,files.width,files.height,s.scale_mode);video_osd(&d,&s);kms_flush(&ks,0);if(s.output_count>1&&s.mirror){present_rgb(&aux,files.rgb,files.width,files.height,s.scale_mode);kms_flush(&ks,1);}}
+                menu.duration=0;menu.boot=false;boot_intro=255;
             }else if(s.media_show&&local.width){
                 if(changed||aux_dirty){present_rgb(&d,local.rgb,local.width,local.height,s.scale_mode);video_osd(&d,&s);kms_flush(&ks,0);if(s.output_count>1&&s.mirror){present_rgb(&aux,local.rgb,local.width,local.height,s.scale_mode);kms_flush(&ks,1);}}
                 menu.duration=0;menu.boot=false;boot_intro=255;
@@ -2288,8 +2341,9 @@ done:
     if(driver_pid>0){kill(driver_pid,SIGTERM);waitpid(driver_pid,NULL,0);}
     stop_helper(&update_pid);debug_stop(&debug_pid);stop_helper(&clock_pid);stop_helper(&chime_pid);stop_helper(&export_pid);
     if(audio_test_pid>0){kill(audio_test_pid,SIGKILL);waitpid(audio_test_pid,NULL,0);}
+    if(wall_pid>0){kill(-wall_pid,SIGTERM);waitpid(wall_pid,NULL,0);}
     if(wav_pid>0){kill(wav_pid,SIGKILL);waitpid(wav_pid,NULL,0);}
-    stop_helper(&resume_pid);share_stop(&share);wfd_stop(&wfd);kvc_stop(&local);kvc_stop(&k);if(nl>=0)close(nl);
+    stop_helper(&resume_pid);share_stop(&share);wfd_stop(&wfd);wfd_stop(&files);kvc_stop(&local);kvc_stop(&k);if(nl>=0)close(nl);
     if(s.power_requested&&s.setup_done&&s.state_available)settings_store(&s);
     if(s.power_requested){if(!display_suspended){memset(canvas,0,RASTER_BYTES);present(&d);kms_flush(&ks,0);}sync();reboot(s.restart_requested?RB_AUTOBOOT:RB_POWER_OFF);}
     if(vtfd>=0)close(vtfd);

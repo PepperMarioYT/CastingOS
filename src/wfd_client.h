@@ -13,6 +13,7 @@ typedef struct {
 } WfdClient;
 void wfd_init(WfdClient *w);
 bool wfd_start(WfdClient *w);
+bool files_start(WfdClient *w,const char *path);
 void wfd_stop(WfdClient *w);
 bool wfd_tick(WfdClient *w,unsigned volume,bool muted);
 void wfd_command(WfdClient *w,unsigned command);

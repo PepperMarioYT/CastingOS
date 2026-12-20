@@ -190,9 +190,10 @@ def main():
     (root/"sbin/modprobe").symlink_to("../bin/busybox")
     shutil.copy2(PROJECT/"rootfs/init",root/"init");shutil.copy2(PROJECT/"rootfs/udhcpc.script",root/"etc/udhcpc.script")
     shutil.copy2(PROJECT/"rootfs/terminal",root/"bin/terminal")
-    for script in ("wifi-event","wifi-hotplug","wifi-rescan","wfd-dhcp","diagnostic-export","wfd-experimental","casting-install","casting-state","casting-update","update-engine"):
+    for script in ("wifi-event","wifi-hotplug","wifi-rescan","wfd-dhcp","diagnostic-export","wfd-experimental","casting-install","casting-state","casting-update","update-engine","casting-wallpapers"):
         shutil.copy2(PROJECT/"rootfs"/script,root/"bin"/script)
     shutil.copy2(PROJECT/"rootfs/mdev.conf",root/"etc/mdev.conf")
+    shutil.copy2(PROJECT/"wallpapers/manifest.txt",root/"etc/casting-wallpapers")
     if a.wifi_root:
         from wifi_bundle import bundle
         bundle(a.wifi_root.resolve(),root)

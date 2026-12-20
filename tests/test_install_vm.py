@@ -87,7 +87,7 @@ try:
  v.key('ret');v.wait_text('select time zone')
  v.key('ret');v.wait_text('wi-fi')
  v.key('f10');v.wait_text('name your device')
- v.key('ret');v.wait_text('preferred casting mode')
+ v.key('ret');v.wait_text('wallpaper library');v.key('esc');v.wait_text('preferred casting mode')
  v.key('ret');v.wait_text("ready to cast")
  v.key('ret');v.wait_text('kvmcast');time.sleep(1.5)
  v.key('esc');v.wait_text('standby');v.key('meta_l');v.wait_text('kvmcast')

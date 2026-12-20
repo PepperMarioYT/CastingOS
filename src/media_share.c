@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 PepperMarioYT. SPDX-License-Identifier: MIT. See LICENSES/MIT.txt. */
 #define _GNU_SOURCE
 #include "media_share.h"
+#include "file_types.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -14,12 +15,10 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 #define MIB (1024ULL*1024)
-static const char *extension(const char *n){const char *e=strrchr(n,'.');return e?e:"";}
 bool share_name_valid(const char *n){
     size_t l=strlen(n);if(l<5||l>SHARE_NAME||n[0]=='.'||n[0]==' '||n[l-1]==' '||strstr(n,".."))return false;
     if(strspn(n,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ._-")!=l)return false;
-    const char *e=extension(n);
-    return !strcasecmp(e,".jpg")||!strcasecmp(e,".jpeg")||!strcasecmp(e,".png")||!strcasecmp(e,".wav");
+    return file_kind(n)!=FILE_UNKNOWN;
 }
 static void close_fd(int *p){if(*p>=0)close(*p);*p=-1;}
 static void clear_file(MediaShare *s){
@@ -50,8 +49,7 @@ static uint64_t mem_available(void){
 static bool capacity(MediaShare *s,bool persistent){
     struct statvfs v;if(fstatvfs(s->dir,&v))return false;
     uint64_t limit=persistent?512*MIB:16*MIB;
-    const char *e=extension(s->name);
-    if(strcasecmp(e,".wav"))limit=4*MIB;
+    if(file_kind(s->name)==FILE_IMAGE)limit=16*MIB;
     if(s->size<12||s->size>limit)return false;
     if((persistent||v.f_blocks)&&(uint64_t)v.f_bavail*v.f_frsize<s->size+8*MIB)return false;
     /* All live files occupy RAM even if ramfs reports effectively infinite space. */
@@ -59,10 +57,7 @@ static bool capacity(MediaShare *s,bool persistent){
     return true;
 }
 static bool type_ok(MediaShare *s){
-    const unsigned char *p=s->magic;const char *e=extension(s->name);
-    if(!strcasecmp(e,".wav"))return !memcmp(p,"RIFF",4)&&!memcmp(p+8,"WAVE",4);
-    if(!strcasecmp(e,".png"))return s->magic_size>=16&&!memcmp(p,"\x89PNG\r\n\x1a\n",8)&&!memcmp(p+12,"IHDR",4);
-    return p[0]==0xff&&p[1]==0xd8&&p[2]==0xff;
+    return file_magic(s->name,s->magic,s->magic_size);
 }
 void share_choose(MediaShare *s,bool accept,long long now){
     if(!accept&&(s->phase==SHARE_APPROVAL||s->phase==SHARE_TRANSFER)){finish(s,'D',"Transfer cancelled",SHARE_ERROR);return;}

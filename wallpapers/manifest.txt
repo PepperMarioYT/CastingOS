@@ -1,0 +1,6 @@
+Nature|Yosemite|https://upload.wikimedia.org/wikipedia/commons/4/45/Tunnel_view%2C_Yosemite.jpg|Ted Wakabayashi; public domain|https://commons.wikimedia.org/wiki/File:Tunnel_view%2C_Yosemite.jpg
+Nature|Grand Canyon|https://upload.wikimedia.org/wikipedia/commons/3/31/View_of_the_Grand_Canyon_from_the_Grand_Canyon_National_Park.jpg|Terxies; CC0|https://commons.wikimedia.org/wiki/File:View_of_the_Grand_Canyon_from_the_Grand_Canyon_National_Park.jpg
+Space|Blue Marble|https://upload.wikimedia.org/wikipedia/commons/1/1c/BlueMarble-2001-2002.jpg|NASA; public domain|https://commons.wikimedia.org/wiki/File:BlueMarble-2001-2002.jpg
+Space|Earthrise|https://upload.wikimedia.org/wikipedia/commons/9/93/Space_topic_image.jpg|NASA / Bill Anders; public domain|https://commons.wikimedia.org/wiki/File:Space_topic_image.jpg
+Art|Great Wave|https://upload.wikimedia.org/wikipedia/commons/0/0a/The_Great_Wave_off_Kanagawa.jpg|Katsushika Hokusai; public domain|https://commons.wikimedia.org/wiki/File:The_Great_Wave_off_Kanagawa.jpg
+Art|Starry Night|https://upload.wikimedia.org/wikipedia/commons/d/de/Vincent_van_Gogh_Starry_Night.jpg|Vincent van Gogh; public domain|https://commons.wikimedia.org/wiki/File:Vincent_van_Gogh_Starry_Night.jpg

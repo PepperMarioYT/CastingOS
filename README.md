@@ -1,6 +1,6 @@
-# Casting OS 0.7 Beta 6
+# Casting OS 0.7 Beta 7 — The Files Update
 
-A tiny, keyboard-first Linux receiver appliance. **Beta 6, not production-ready.** See BETA6-NOTES.md for current changes, BETA5-NOTES.md for Beta 5, BETA4-NOTES.md for Beta 4, BETA3-NOTES.md for Beta 3, BETA2-NOTES.md for Beta 2, BETA-NOTES.md for Beta 1, ALPHA-NOTES.md for the installer and OOBE, and RELEASE-PLAN-0.7.md for future release gates. Download verified builds from the GitHub Releases page, or build the image locally.
+A tiny, keyboard-first Linux receiver appliance. **Beta 7, not production-ready.** See BETA7-NOTES.md for current changes, BETA6-NOTES.md for Beta 6, BETA5-NOTES.md for Beta 5, BETA4-NOTES.md for Beta 4, BETA3-NOTES.md for Beta 3, BETA2-NOTES.md for Beta 2, BETA-NOTES.md for Beta 1, ALPHA-NOTES.md for the installer and OOBE, and RELEASE-PLAN-0.7.md for future release gates. Download verified builds from the GitHub Releases page, or build the image locally.
 
 ## Licensing
 
@@ -8,7 +8,7 @@ KVMCast is MIT-licensed; see LICENSES/MIT.txt. Casting OS core licensing and the
 
 ## Quick start
 
-1. Prefer a virtual machine first. Attach `CastingOS-0.7-beta6-x86_64.iso` as the virtual CD. Use at least 512 MiB RAM, two virtual CPUs, standard VGA graphics when available, and a virtual Ethernet adapter.
+1. Prefer a virtual machine first. Attach `CastingOS-0.7-beta7-x86_64.iso` as the virtual CD. Use at least 512 MiB RAM, two virtual CPUs, standard VGA graphics when available, and a virtual Ethernet adapter.
 2. For a physical x86-64 PC, write the ISO as a **raw boot image** to an empty USB stick using a trusted imaging utility. This erases the selected USB stick, so back up its contents and double-check that the selected device is the USB, not your computer's drive.
 3. Boot in legacy BIOS or 64-bit UEFI mode. This privately built UEFI image is unsigned and therefore is not supported by Secure Boot. Prefer a compatible virtual machine for testing rather than changing security settings.
 4. On the Try Casting OS screen, press Enter. The live receiver defaults to KVMCast Middleman mode. Plug the receiver into an existing network with Ethernet and DHCP. A wireless sender on the same LAN can also connect. For wireless receiver setup, open Settings from the launcher (Right, Enter from Cast), then Network → Wi-Fi.
@@ -91,7 +91,7 @@ and PIN, then approve the transfer on the receiver. Command-line alternative:
 
     python3 scripts/kvmcast_share.py RECEIVER_IP photo.png
 
-Open Media Player on the receiver. Enter plays the selected JPEG/PNG or WAV;
+Open Media Player on the receiver. Enter opens the selected image, audio or video;
 W sets a photo as the Standby wallpaper. Settings includes Standby style,
 timeout, wallpaper clearing and audio-device selection. Transfers are
 unencrypted and restricted to trusted local networks. See BETA-NOTES.md.
@@ -118,8 +118,7 @@ and Enter opens a detail page or performs the labeled action.
   standby timeout and boot animation.
 - **System:** signed updates, automatic installation, Battery, About and diagnostics.
 
-Media opens JPEG/PNG images and uncompressed 48 kHz stereo signed 16-bit WAV
-files. F5 refreshes the media list; W makes an image the wallpaper. This is not
+Media opens JPEG, PNG, WebP, BMP and GIF still images; WAV, MP3, FLAC and Ogg audio; and MP4, MKV and WebM video with supported codecs. F5 refreshes the media list; W makes an image the wallpaper. This is not
 a general-purpose video player. Removable media is not automatically mounted.
 
 ## Beta 3 changes
