@@ -24,14 +24,14 @@ or a feature-complete/stable release.
 
 - Signed sequential Update ZIPs and installed-only A/B boot slots,
   user-confirmed updates, resumable chains and rollback on restart
-  (see UPDATE-PROTOCOL.md). Production key/catalog and hardware testing
+  (see UPDATE-PROTOCOL.md). The production public key is pinned; signed catalog and hardware testing
   are pending. Fresh installation required for earlier Alpha layouts.
 
 ## Tested
-The pre-updater Beta ISO was tested with the matched experimental module.
-The updater development ISO was tested with a temporary verification key
-and without the experimental module; this is not a release ISO.
-See TEST-RESULTS.md. Physical HP Pavilion testing remains necessary.
+The production-key Beta 1 candidate was built with the matched experimental
+module and tested for both BIOS and UEFI installation/OOBE. The signing
+workflow and production catalog are not yet activated. See TEST-RESULTS.md.
+Physical HP Pavilion testing remains necessary.
 
 ## Deferred
 KVMCast ad-hoc and Wi-Fi Direct transports; local video playback; full
