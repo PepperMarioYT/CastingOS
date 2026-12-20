@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/stage-beta2.yml'
+      - 'scripts/ci-build-beta2.sh'
+      - 'scripts/ci-stage-beta2.sh'
 
 permissions:
   contents: write

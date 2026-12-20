@@ -92,7 +92,14 @@ sign)
         --previous-tag "$prev_tag" --old "$previous/CastingOS-boot-payload.zip" --catalog "$previous/catalog.txt" \
         --key "$key" --pub updates/release.pub --out "$work/signed"
     cp "$work/signed/catalog.txt" "$work/signed/catalog.txt.sig" "$work/signed/$edge" "$stage/"
-    (cd "$stage"; sha256sum "$edge" >> SHA256SUMS)
+    # The build container runs as root, so its readable SHA256SUMS can be
+    # root-owned even though the staging directory belongs to the runner.
+    # Copy into a new runner-owned file, append there, then atomically replace
+    # the directory entry. Never chmod the build files or relax permissions.
+    manifest="$(mktemp "$stage/.SHA256SUMS.XXXXXX")"
+    cat "$stage/SHA256SUMS" > "$manifest"
+    (cd "$stage"; sha256sum "$edge") >> "$manifest"
+    mv -f "$manifest" "$stage/SHA256SUMS"
     timeout 30s ssh-keygen -Y sign -f "$key" -n casting-os-release-assets "$stage/SHA256SUMS"
     rm -f "$key"
     verify_signed "$stage"
