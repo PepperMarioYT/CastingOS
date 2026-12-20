@@ -71,8 +71,9 @@ or automatic key rotation.
    Include the matched experimental driver if this is part of the release.
 2. Run `make test-updates`, BIOS/UEFI installation and realistic hardware
    upgrade tests. Resolve license/source-distribution obligations before
-   distributing an ISO or boot payload. No production signing key, ISO or
-   signed catalog is provided by this development commit.
+   distributing an ISO or boot payload. The production public verification key is pinned in source.
+   The matching private key is managed separately by the owner. No signed
+   catalog or public release has been activated yet.
 3. From **the exact build output used in the ISO**, archive the boot files:
    `python3 scripts/release_sign.py pack build CastingOS-boot-payload.zip`.
    Record SHA-256 of the ISO and archive. Create the correct **draft**
