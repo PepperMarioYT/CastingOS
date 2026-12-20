@@ -43,3 +43,16 @@ choose Use experimental driver in the warning. The included kernel-matched
 8821au module is loaded and probed locally. If the switch fails, the helper
 attempts recovery; reboot restores the native default. See
 EXPERIMENTAL-DRIVER.md. Physical Windows/Android casting remains unverified.
+
+## Beta 2 connection diagnostics
+
+While the Miracast screen is open, press **F3** for a live read-only view.
+The controller records the selected adapter, bound driver, receiver name,
+Wi-Fi Direct capability, advertisement command/readback, discovery command
+and nearby peers reported by supplicant. Accepted commands and peer counts
+are not proof of over-the-air receiver visibility or Windows interoperability.
+The view does not start, stop or scan the radio; the existing discovery
+session continues. Esc or F3 returns; an incoming approval takes precedence
+and still requires explicit local confirmation. E exports the local
+diagnostic report (which may contain nearby device names and local network
+details; review it before sharing).

@@ -67,6 +67,24 @@ int main(void){
     const struct Exchange find_global[]={{"P2P_FIND","OK\n"}};
     g=mock_socket(&global_ctl,find_global,1);
     assert(discovery());finish(g,global_ctl);global_ctl=-1;
+    WfdPeerTracker tracker={0};WfdDiagnostic display={0},parsed={0};
+    assert(wd_event(&tracker,"P2P-DEVICE-FOUND 02:11:22:33:44:55 name='Windows PC'"));
+    assert(!wd_event(&tracker,"P2P-DEVICE-FOUND 02:11:22:33:44:55 name='Windows PC'"));
+    assert(wd_event(&tracker,"P2P-DEVICE-FOUND 02:11:22:33:44:66 name='Phone'"));
+    assert(!wd_event(&tracker,"P2P-DEVICE-FOUND invalid name='Fake'"));
+    assert(!wd_event(&tracker,"P2P-DEVICE-FOUND 02:11:22:33:44:77extra name='Fake'"));
+    wd_peers(&display,&tracker);assert(display.count==2&&!strcmp(display.nearby[0],"Windows PC"));
+    assert(wd_event(&tracker,"P2P-DEVICE-LOST 02:11:22:33:44:55"));
+    wd_peers(&display,&tracker);assert(display.count==1&&!strcmp(display.nearby[0],"Phone"));
+    assert(wd_event(&tracker,"P2P-DEVICE-FOUND 02:11:22:33:44:88 name='Bad\nName'"));
+    wd_peers(&display,&tracker);assert(!strcmp(display.nearby[1],"Bad?Name"));
+    strcpy(display.iface,"wlan0");strcpy(display.driver,"8821au");strcpy(display.name,"Casting OS");
+    display.capability=WD_ACCEPTED;display.advertisement=WD_CONFIRMED;display.discovery=WD_ACCEPTED;
+    char snapshot[512]={0};FILE *f=fmemopen(snapshot,sizeof snapshot,"w");assert(f&&wd_emit(f,&display));fclose(f);
+    f=fmemopen(snapshot,strlen(snapshot),"r");assert(f&&wd_parse(f,&parsed));fclose(f);
+    assert(!strcmp(parsed.driver,"8821au")&&parsed.count==2&&parsed.advertisement==WD_CONFIRMED);
+    f=fmemopen(snapshot,8,"r");assert(f&&!wd_parse(f,&parsed));fclose(f);
+    puts("Diagnostic snapshots: bounded unique peers, lost peers, sanitized names, valid round trip, truncated snapshot rejected.");
     puts("Global-first WFD enable and advertising, fallback, failure and P2P discovery routing passed");
     return 0;
 }

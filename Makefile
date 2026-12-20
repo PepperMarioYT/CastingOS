@@ -2,7 +2,7 @@ CC ?= gcc
 CFLAGS ?= -O2 -std=c11 -Wall -Wextra -Werror
 
 .PHONY: test preview
-build/tests/casting-ui: src/casting.c src/media_share.c src/kvmcast.c src/kvmcast.h src/media_wire.h src/font_atlas.h src/media_share.h src/alpha_state.h src/auto_update.h src/wifi_ui.c src/wifi_ui.h src/outputs.c src/outputs.h src/wfd_client.c src/wfd_client.h src/wfd_shared.h
+build/tests/casting-ui: src/casting.c src/media_share.c src/kvmcast.c src/kvmcast.h src/media_wire.h src/font_atlas.h src/media_share.h src/alpha_state.h src/auto_update.h src/wifi_ui.c src/wifi_ui.h src/outputs.c src/outputs.h src/wfd_client.c src/wfd_client.h src/wfd_shared.h src/wfd_diag.h
 	mkdir -p build/tests
 	$(CC) $(CFLAGS) src/casting.c src/media_share.c src/kvmcast.c src/wifi_ui.c src/outputs.c src/wfd_client.c -lz -lm -o $@
 
@@ -22,11 +22,11 @@ build/tests/casting-wfd-media: src/wfd_media.c src/wfd_shared.h
 	mkdir -p build/tests
 	$(CC) $(CFLAGS) $< -Wl,-l:libgstreamer-1.0.so.0 -Wl,-l:libgstapp-1.0.so.0 -Wl,-l:libglib-2.0.so.0 -o $@
 
-build/tests/casting-wfd-radio: src/wfd_radio.c src/wfd_shared.h src/wfd_probe.h
+build/tests/casting-wfd-radio: src/wfd_radio.c src/wfd_shared.h src/wfd_probe.h src/wfd_diag.h
 	mkdir -p build/tests
 	$(CC) $(CFLAGS) $< -o $@
 
-build/tests/wfd-radio-test: tests/test_wfd_radio.c src/wfd_radio.c src/wfd_shared.h src/wfd_probe.h
+build/tests/wfd-radio-test: tests/test_wfd_radio.c src/wfd_radio.c src/wfd_shared.h src/wfd_probe.h src/wfd_diag.h
 	mkdir -p build/tests
 	$(CC) $(CFLAGS) $< -o $@
 

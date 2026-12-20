@@ -1,0 +1,69 @@
+name: Build and stage Casting OS Beta 2 (draft only)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/stage-beta2.yml'
+
+permissions:
+  contents: write
+concurrency:
+  group: casting-os-release-signing
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    if: github.repository == 'PepperMarioYT/CastingOS' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: release
+    steps:
+      - name: Fetch reviewed main commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/casting-source" "$RUNNER_TEMP/casting-stage" "$RUNNER_TEMP/casting-previous"
+          git init "$RUNNER_TEMP/casting-source"
+          git -C "$RUNNER_TEMP/casting-source" remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git -C "$RUNNER_TEMP/casting-source" fetch --depth=1 origin "$GITHUB_SHA"
+          git -C "$RUNNER_TEMP/casting-source" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/casting-source" rev-parse HEAD)" = "$GITHUB_SHA"
+          cp -a "$RUNNER_TEMP/casting-source" "$RUNNER_TEMP/casting-build-source"
+      - name: Build matching kernel, driver and tested Beta 2 ISO in isolated Debian container
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker pull debian:13
+          image_ref="$(docker image inspect --format '{{index .RepoDigests 0}}' debian:13)"
+          docker run --rm \
+            --mount "type=bind,src=$RUNNER_TEMP/casting-build-source,dst=/src" \
+            --mount "type=bind,src=$RUNNER_TEMP/casting-stage,dst=/stage" \
+            --env "CASTING_SOURCE_SHA=$GITHUB_SHA" --env "CASTING_IMAGE_REF=$image_ref" \
+            --workdir /src "$image_ref" bash scripts/ci-build-beta2.sh
+      - name: Retrieve and verify exact signed Beta 1 base (read only)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/casting-source"
+          bash scripts/ci-stage-beta2.sh fetch "$RUNNER_TEMP/casting-stage" "$RUNNER_TEMP/casting-previous"
+      - name: Sign Beta 1 to Beta 2 update, verify reconstructed boot files
+        shell: bash
+        env:
+          CASTING_OS_SIGNING_KEY: ${{ secrets.CASTING_OS_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/casting-source"
+          git diff --exit-code
+          test -z "$(git status --porcelain)"
+          bash scripts/ci-stage-beta2.sh sign "$RUNNER_TEMP/casting-stage" "$RUNNER_TEMP/casting-previous"
+      - name: Create or verify draft, attach and download-verify signed assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/casting-source"
+          bash scripts/ci-stage-beta2.sh upload "$RUNNER_TEMP/casting-stage" "$RUNNER_TEMP/casting-previous"

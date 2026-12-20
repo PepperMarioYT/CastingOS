@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #include "wfd_shared.h"
 #include "wfd_probe.h"
+#include "wfd_diag.h"
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
@@ -29,6 +30,25 @@ static WfdShared *s;
 static int ctl=-1,events=-1,global_ctl=-1;
 static char iface[IFNAMSIZ],group[IFNAMSIZ],pending[18],approved[18],source[16],local[16];
 static pid_t supp=0,dhcp=0,media=0;
+static WfdDiagnostic diag;
+static WfdPeerTracker observed;
+/* Snapshots are atomic and RAM-only. Diagnostics never modify the radio.
+   Do not create or publish them during the standalone capability probe. */
+static void diag_publish(void){
+    FILE *f=fopen(WFD_DIAG_FILE ".tmp","w");if(!f)return;
+    bool ok=wd_emit(f,&diag);if(fclose(f))ok=false;
+    if(ok)rename(WFD_DIAG_FILE ".tmp",WFD_DIAG_FILE);
+    else unlink(WFD_DIAG_FILE ".tmp");
+}
+static void diag_adapter(const char *ifname,unsigned capability){
+    snprintf(diag.iface,sizeof diag.iface,"%s",ifname);diag.capability=capability;
+    diag.driver[0]=0;char path[160],target[256];
+    snprintf(path,sizeof path,"/sys/class/net/%s/device/driver/module",ifname);
+    ssize_t n=readlink(path,target,sizeof target-1);
+    if(n<0){snprintf(path,sizeof path,"/sys/class/net/%s/device/driver",ifname);n=readlink(path,target,sizeof target-1);}
+    if(n>0){target[n]=0;const char *base=strrchr(target,'/');base=base?base+1:target;wd_clean(diag.driver,sizeof diag.driver,base,strlen(base));}
+    diag_publish();
+}
 static long long clockms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec*1000LL+t.tv_nsec/1000000;}
 static void signal_stop(int sig){(void)sig;stopped=1;}
 static bool stop(void){return stopped||atomic_load(&s->command)==WFD_STOP;}
@@ -58,7 +78,8 @@ static bool find_radio(void){
     for(size_t i=0;i<g.gl_pathc;i++){
         const char *p=strrchr(g.gl_pathv[i],'/');if(!p||!valid_iface(++p)||*p=='-')continue;
         char path[160];snprintf(path,sizeof path,"/sys/class/net/%s/phy80211",p);if(!path_exists(path))continue;
-        if(!radio_capable(p)){FILE *d=fopen("/run/wfd/radio.log","a");if(d){fprintf(d,"%s: P2P client/GO capabilities not reported\n",p);fclose(d);}continue;}
+        if(!radio_capable(p)){if(!diag.iface[0])diag_adapter(p,WD_FAILED);FILE *d=fopen("/run/wfd/radio.log","a");if(d){fprintf(d,"%s: P2P client/GO capabilities not reported\n",p);fclose(d);}continue;}
+        diag_adapter(p,WD_ACCEPTED);
         snprintf(path,sizeof path,"/run/wifi/%s/lock",p);if(path_exists(path))continue;
         snprintf(path,sizeof path,"/run/wifi/%s/control/%s",p,p);
         if(path_exists(path)){if(!occupied[0])strcpy(occupied,p);continue;}
@@ -70,7 +91,7 @@ static bool find_radio(void){
     if(occupied[0]){
         status(WFD_SEARCH,"Temporarily pausing regular Wi-Fi for Miracast");
         char *args[]={"/bin/wifi","suspend",occupied,NULL};
-        if(run(args,15)){strcpy(iface,occupied);return true;}
+        if(run(args,15)){strcpy(iface,occupied);diag_adapter(iface,WD_ACCEPTED);return true;}
     }
     return false;
 }
@@ -104,16 +125,20 @@ static bool wfd_setting(const char *cmd){
     return logged_ok(global_ctl,"global",cmd)||logged_ok(ctl,"interface fallback",cmd);
 }
 static bool discovery(void){
-    return logged_ok(ctl,"P2P","P2P_FIND")||
+    bool accepted=logged_ok(ctl,"P2P","P2P_FIND")||
            logged_ok(ctl,"P2P","P2P_FIND type=social")||
            logged_ok(global_ctl,"global fallback","P2P_FIND");
+    diag.discovery=accepted?WD_ACCEPTED:WD_FAILED;
+    if(s)diag_publish();
+    return accepted;
 }
 static bool start_radio(void){
-    mkdir("/run/wfd",0700);FILE *initial=fopen("/run/wfd/radio.log","w");if(initial){fputs("Wi-Fi Direct adapter discovery\n",initial);fclose(initial);}
+    mkdir("/run/wfd",0700);memset(&diag,0,sizeof diag);memset(&observed,0,sizeof observed);diag_publish();FILE *initial=fopen("/run/wfd/radio.log","w");if(initial){fputs("Wi-Fi Direct adapter discovery\n",initial);fclose(initial);}
     if(!find_radio()){status(WFD_ERROR,"No compatible Wi-Fi adapter available. Check your adapter or retry.");return false;}
     mkdir("/run/wfd",0700);mkdir("/run/wfd/control",0700);unlink("/run/wfd/addr");
     FILE *f=fopen("/run/wfd/supplicant.conf","w");if(!f)return false;
     char name[25]="Casting OS";FILE *nf=fopen("/run/casting-name","r");if(nf){if(fgets(name,sizeof name,nf))name[strcspn(name,"\r\n")]=0;fclose(nf);}if(!name[0]||strspn(name,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -")!=strlen(name))strcpy(name,"Casting OS");
+    snprintf(diag.name,sizeof diag.name,"%s",name);diag_publish();
     fprintf(f,"ctrl_interface=/run/wfd/control\nupdate_config=0\ndevice_name=%s\ndevice_type=7-0050F204-1\nconfig_methods=push_button\np2p_go_intent=7\n",name);
     /* The experimental build uses a single radio interface, with no forced
        concurrent station/group interface. Leave other drivers unchanged. */
@@ -156,20 +181,28 @@ static bool start_radio(void){
         usleep(200000);
     }
     if(ctl<0||events<0||global_ctl<0){status(WFD_ERROR,"Wi-Fi Direct control unavailable. See /run/wfd/supplicant.log");return false;}
-    FILE *diag=fopen("/run/wfd/radio.log","a");
-    if(diag){fprintf(diag,"Interface: %s; P2P control: %s; global control: /run/wfd/global\n",iface,path);fclose(diag);}
+    FILE *log=fopen("/run/wfd/radio.log","a");
+    if(log){fprintf(log,"Interface: %s; P2P control: %s; global control: /run/wfd/global\n",iface,path);fclose(log);}
     if(!wfd_setting("SET wifi_display 1")){
+        diag.advertisement=WD_FAILED;diag_publish();
         status(WFD_ERROR,"Wi-Fi Display enable failed on both control sockets. See /run/wfd/radio.log");return false;
     }
     char enabled[256]={0};
     if(logged_command(ctl,"P2P","GET wifi_display",enabled,sizeof enabled)&&enabled[0]=='0'){
+        diag.capability=WD_FAILED;diag_publish();
         status(WFD_ERROR,"Wi-Fi Direct driver has not enabled P2P. Try another adapter; see radio.log");return false;
     }
     if(!wfd_setting("WFD_SUBELEM_SET 0 000600111c440064")){
+        diag.advertisement=WD_FAILED;diag_publish();
         status(WFD_ERROR,"Wi-Fi Display sink advertisement rejected. See /run/wfd/radio.log");return false;
     }
     char advertised[256]={0};
-    logged_command(ctl,"P2P","WFD_SUBELEM_GET 0",advertised,sizeof advertised);
+    diag.advertisement=WD_ACCEPTED;
+    if(logged_command(ctl,"P2P","WFD_SUBELEM_GET 0",advertised,sizeof advertised)){
+        advertised[strcspn(advertised,"\r\n")]=0;
+        if(!strcasecmp(advertised,"000600111c440064")||!strcasecmp(advertised,"00111c440064"))diag.advertisement=WD_CONFIRMED;
+    }
+    diag_publish();
     if(!discovery()){
         status(WFD_ERROR,"Wi-Fi Direct discovery rejected. See /run/wfd/radio.log");return false;
     }
@@ -207,6 +240,8 @@ static bool group_start(const char *role){
 }
 static void cleanup(void){
     atomic_store(&s->command,WFD_STOP);
+    if(diag.discovery==WD_ACCEPTED)diag.discovery=WD_STOPPED;
+    diag_publish();
     /* Give the media worker a chance to close its audio helper and pipeline. */
     for(int i=0;media>0&&i<12;i++){if(waitpid(media,NULL,WNOHANG)!=0){media=0;break;}usleep(50000);}
     terminate(&media);terminate(&dhcp);
@@ -240,6 +275,8 @@ int main(int argc,char **argv){
         if(!approved[0]&&!pending[0]&&clockms()>next_find){discovery();next_find=clockms()+90000;}
         struct pollfd p={events,POLLIN,0};if(poll(&p,1,150)<=0)continue;
         char msg[2048];ssize_t len=recv(events,msg,sizeof msg-1,0);if(len<=0)continue;msg[len]=0;char *event=strchr(msg,'>');event=event?event+1:msg;
+        if(wd_event(&observed,event)){wd_peers(&diag,&observed);diag_publish();}
+        if(!strncmp(event,"P2P-FIND-STOPPED",16)&&diag.discovery!=WD_STOPPED){diag.discovery=WD_STOPPED;diag_publish();}
         char mac[18]={0};
         if(sscanf(event,"P2P-PROV-DISC-PBC-REQ %17s",mac)==1||sscanf(event,"P2P-GO-NEG-REQUEST %17s",mac)==1){
             if(!valid_mac(mac))continue;
