@@ -1,6 +1,6 @@
-# Casting OS 0.7 Beta 3
+# Casting OS 0.7 Beta 4
 
-A tiny, keyboard-first Linux receiver appliance. **Beta 3, not production-ready.** See BETA3-NOTES.md for current changes, BETA2-NOTES.md for Beta 2, BETA-NOTES.md for Beta 1, ALPHA-NOTES.md for the installer and OOBE, and RELEASE-PLAN-0.7.md for future release gates. Download verified builds from the GitHub Releases page, or build the image locally.
+A tiny, keyboard-first Linux receiver appliance. **Beta 4, not production-ready.** See BETA4-NOTES.md for current changes, BETA3-NOTES.md for Beta 3, BETA2-NOTES.md for Beta 2, BETA-NOTES.md for Beta 1, ALPHA-NOTES.md for the installer and OOBE, and RELEASE-PLAN-0.7.md for future release gates. Download verified builds from the GitHub Releases page, or build the image locally.
 
 ## Licensing
 
@@ -8,10 +8,10 @@ KVMCast is MIT-licensed; see LICENSES/MIT.txt. Casting OS core licensing and the
 
 ## Quick start
 
-1. Prefer a virtual machine first. Attach `CastingOS-0.7-beta3-x86_64.iso` as the virtual CD. Use at least 512 MiB RAM, two virtual CPUs, standard VGA graphics when available, and a virtual Ethernet adapter.
+1. Prefer a virtual machine first. Attach `CastingOS-0.7-beta4-x86_64.iso` as the virtual CD. Use at least 512 MiB RAM, two virtual CPUs, standard VGA graphics when available, and a virtual Ethernet adapter.
 2. For a physical x86-64 PC, write the ISO as a **raw boot image** to an empty USB stick using a trusted imaging utility. This erases the selected USB stick, so back up its contents and double-check that the selected device is the USB, not your computer's drive.
 3. Boot in legacy BIOS or 64-bit UEFI mode. This privately built UEFI image is unsigned and therefore is not supported by Secure Boot. Prefer a compatible virtual machine for testing rather than changing security settings.
-4. On the Try Casting OS screen, press Enter. The live receiver defaults to KVMCast Middleman mode. Plug the receiver into an existing network with Ethernet and DHCP. A wireless sender on the same LAN can also connect. For wireless receiver setup, open the Wi-Fi app from the launcher (three Right presses from Cast, then Enter).
+4. On the Try Casting OS screen, press Enter. The live receiver defaults to KVMCast Middleman mode. Plug the receiver into an existing network with Ethernet and DHCP. A wireless sender on the same LAN can also connect. For wireless receiver setup, open Settings from the launcher (Right, Enter from Cast), then Network → Wi-Fi.
 5. Wait for the displayed IPv4 address and eight-digit pairing code. No internet connection or online account is needed.
 
 ## KVMCast sender
@@ -88,29 +88,31 @@ W sets a photo as the Standby wallpaper. Settings includes Standby style,
 timeout, wallpaper clearing and audio-device selection. Transfers are
 unencrypted and restricted to trusted local networks. See BETA-NOTES.md.
 
-## Local apps
+## Launcher and Settings
 
-- **Display:** Fit (show entire image), Fill (crop to screen), or Stretch. Press F while casting to cycle modes and F3 to toggle video statistics. D toggles the external-display policy; F5 in Display rescans connected screens.
-- **Network:** IPv4, ports, and toggle automatic discovery.
-- **Clock:** corner clock; open Clock for date, UTC offset and 12/24-hour mode.
-  Default is UTC. Adjust offset manually (e.g. UTC−05:00/−04:00 in Eastern time);
-  the live system does not automatically manage time zones or daylight saving.
-- **Settings:** digital casting volume, mute, corner clock, format and offset.
-  Press T in Settings for Audio diagnostics: detected playback devices,
-  last worker status, and an Enter-triggered quiet local test tone when
-  disconnected. The playback worker tries actual ALSA hardware devices
-  and restores muted or zero-level output-only mixer controls when needed.
-  From the local terminal, `casting-audio --list` lists playback nodes,
-  `casting-audio --test-tone` runs the local test,
-  and `cat /run/casting-audio.status` reads its status.
-  Local playback success doesn't prove that the sender captures system audio.
-- **Media:** opens JPEG images up to 1280x1024 or plays uncompressed 48 kHz stereo
-  signed 16-bit WAV files in /run/media. Press F5 to refresh. This is a basic
-  local viewer/player, not an MP4 or general video player. Local WAV playback
-  requires an ALSA hardware device. No internal or USB data volumes are mounted
-  automatically. For removable media, identify the correct data partition and
-  mount it manually **read-only** at /run/media; never mount an unknown internal
-  partition. Esc stops playback and returns to the launcher.
+The installed launcher retains the keyboard-operated carousel: Cast, Settings,
+Standby, Media, Power and Debug Mode. The live session adds Install. Arrow keys
+select an app; Enter opens it; Esc goes back. The corner status bar stays fixed
+during transitions. In Settings, Up/Down select a row, Left/Right change values
+and Enter opens a detail page or performs the labeled action.
+
+- **Network:** Wi-Fi, device name, receiver address and discovery.
+- **Casting:** casting configuration, media sharing, Standby pairing code and statistics.
+- **Display:** display information, Fit/Fill/Stretch, external display policy,
+  brightness and performance. Press F while casting to cycle scaling and F3
+  to toggle statistics.
+- **Audio:** volume, mute, output route/device, test tone and system sounds.
+- **Date and time:** date, city-based time zone, time format, network time,
+  optional UTC hardware-clock synchronization and manual sync.
+- **Personalization:** six Standby styles, wallpaper, individual status indicators,
+  and motion preferences.
+- **Startup:** initial screen, preferred casting mode, automatic receiver startup,
+  standby timeout and boot animation.
+- **System:** signed updates, automatic installation, Battery, About and diagnostics.
+
+Media opens JPEG/PNG images and uncompressed 48 kHz stereo signed 16-bit WAV
+files. F5 refreshes the media list; W makes an image the wallpaper. This is not
+a general-purpose video player. Removable media is not automatically mounted.
 
 ## Beta 3 changes
 
@@ -136,7 +138,7 @@ unencrypted and restricted to trusted local networks. See BETA-NOTES.md.
 
 In builds with automatic installation, installed devices check the signed
 update catalog at startup when idle and every six hours thereafter.
-Automatic installation defaults to On; open Settings, press U, then A to
+Automatic installation defaults to On; open Settings → System → System updates, then press A to
 switch it off or on. It runs only on idle Standby after a 30-second warning,
 never during casting or media transfers, and waits for external power on
 battery-equipped devices. Press any key during the warning to postpone.
@@ -150,8 +152,8 @@ Starting with Beta 3, the release workflow publishes the prerelease and activate
 
 Connect a TV or monitor by HDMI, VGA or another supported GPU connector.
 Casting OS polls connected display status and attempts to select the external
-display while leaving the laptop's built-in screen on standby. In Display,
-press D to mirror instead; F5 refreshes. The new DRM/KMS backend supports up to
+display while leaving the laptop's built-in screen on standby. In Settings → Display,
+choose the external display policy to mirror instead; F5 in Display information refreshes. The new DRM/KMS backend supports up to
 two active outputs on one GPU with independent display modes (maximum selected
 mode 1920x1200). Unsupported hardware falls back to the original framebuffer
 backend; independent outputs cannot be provided by that fallback. Physical

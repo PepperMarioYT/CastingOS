@@ -11,7 +11,7 @@ MODULES=["evdev","uinput","usbhid","hid_generic","xhci_pci","ehci_pci","ohci_pci
          "e1000","e1000e","r8169","tg3","virtio_net","8139too","atl1c","alx",
          "vmxnet3","pcnet32","sky2","forcedeth","b44","via_rhine","r8152","asix","ax88179_178a","cdc_ether","cdc_ncm","r8188eu","r8192e_pci","r8723bs","vt6656_stage",
          "ccm","cmac","gcm","ctr","crypto_null","aesni_intel","arc4","af_alg","algif_skcipher","algif_hash","algif_aead",
-         "snd_hda_intel","snd_hda_codec_realtek","snd_hda_codec_generic","snd_hda_codec_hdmi","snd_hda_codec_conexant","snd_hda_codec_idt","snd_intel8x0","snd_atiixp","snd_usb_audio","snd_ens1371","snd_ac97_codec","usb_storage","uas","sd_mod","vfat","exfat","ntfs3","ext4","nls_cp437","nls_iso8859_1","nls_utf8","nls_ascii","isofs","sr_mod","ahci","ata_piix","pata_acpi","pata_amd","pata_via","virtio_blk","nvme","nvme_core","usb_storage","uas","md_mod","raid_class","rc_core","ir_rc6_decoder","ir_nec_decoder","ir_rc5_decoder","ene_ir","ite_cir","nuvoton_cir","mceusb"]
+         "rtc_cmos","snd_hda_intel","snd_hda_codec_realtek","snd_hda_codec_generic","snd_hda_codec_hdmi","snd_hda_codec_conexant","snd_hda_codec_idt","snd_intel8x0","snd_atiixp","snd_usb_audio","snd_ens1371","snd_ac97_codec","usb_storage","uas","sd_mod","vfat","exfat","ntfs3","ext4","nls_cp437","nls_iso8859_1","nls_utf8","nls_ascii","isofs","sr_mod","ahci","ata_piix","pata_acpi","pata_amd","pata_via","virtio_blk","nvme","nvme_core","usb_storage","uas","md_mod","raid_class","rc_core","ir_rc6_decoder","ir_nec_decoder","ir_rc5_decoder","ene_ir","ite_cir","nuvoton_cir","mceusb"]
 def run(*args):
     print("+",shlex.join(map(str,args)),flush=True)
     subprocess.run(list(map(str,args)),check=True)

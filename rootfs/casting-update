@@ -82,9 +82,16 @@ check_key(){ [ -s "$UPDATE_SIGNERS" ] || fail "Updates are unavailable until a r
 check_catalog(){
     check_key
     status checking "Checking for updates..."
-    download "$CATALOG" "$RUN/catalog.txt" 65536 25 &&
-        download "$CATALOG.sig" "$RUN/catalog.txt.sig" 8192 25 ||
+    year=$(date -u +%Y)
+    case "$year" in ''|*[!0-9]*) fail "Could not read the system clock.";; esac
+    [ "$year" -ge 2024 ] || fail "System clock is incorrect. Sync in Settings > Date and time."
+    if ! download "$CATALOG" "$RUN/catalog.txt" 65536 25 ||
+        ! download "$CATALOG.sig" "$RUN/catalog.txt.sig" 8192 25; then
+        if grep -qiE 'certificate.*(not yet valid|expired)' "$RUN/download.log"; then
+            fail "Check system date and time or certificate validity. HTTPS verification failed."
+        fi
         fail "Could not reach the update service. Check your connection."
+    fi
     update_catalog_plan "$RUN/catalog.txt" "$current" "$current_label" "$RUN/plan" ||
         fail "The update list could not be verified."
     total=$(wc -l < "$RUN/plan" | tr -d ' ')

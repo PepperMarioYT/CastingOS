@@ -2,7 +2,7 @@ CC ?= gcc
 CFLAGS ?= -O2 -std=c11 -Wall -Wextra -Werror
 
 .PHONY: test preview
-build/tests/casting-ui: src/casting.c src/media_share.c src/kvmcast.c src/kvmcast.h src/media_wire.h src/font_atlas.h src/media_share.h src/alpha_state.h src/auto_update.h src/battery_state.h src/wifi_ui.c src/wifi_ui.h src/outputs.c src/outputs.h src/wfd_client.c src/wfd_client.h src/wfd_shared.h src/wfd_diag.h
+build/tests/casting-ui: src/casting.c src/media_share.c src/kvmcast.c src/kvmcast.h src/media_wire.h src/font_atlas.h src/media_share.h src/alpha_state.h src/auto_update.h src/battery_state.h src/settings_model.h src/wifi_ui.c src/wifi_ui.h src/outputs.c src/outputs.h src/wfd_client.c src/wfd_client.h src/wfd_shared.h src/wfd_diag.h
 	mkdir -p build/tests
 	$(CC) $(CFLAGS) src/casting.c src/media_share.c src/kvmcast.c src/wifi_ui.c src/outputs.c src/wfd_client.c -lz -lm -o $@
 
@@ -30,8 +30,13 @@ build/tests/wfd-radio-test: tests/test_wfd_radio.c src/wfd_radio.c src/wfd_share
 	mkdir -p build/tests
 	$(CC) $(CFLAGS) $< -o $@
 
-test: build/tests/wfd-radio-test build/tests/casting-ui build/tests/kvc-probe build/tests/casting-media build/tests/casting-audio build/tests/casting-wfd-media build/tests/casting-wfd-radio
+build/tests/casting-clock: src/casting_clock.c
+	mkdir -p build/tests
+	$(CC) $(CFLAGS) $< -o $@
+
+test: build/tests/casting-clock build/tests/wfd-radio-test build/tests/casting-ui build/tests/kvc-probe build/tests/casting-media build/tests/casting-audio build/tests/casting-wfd-media build/tests/casting-wfd-radio
 	build/tests/casting-ui --self-test
+	build/tests/casting-clock --self-test
 	build/tests/wfd-radio-test
 	python3 tests/test_experimental_probe.py
 	python3 tests/test_kvc.py build/tests/kvc-probe

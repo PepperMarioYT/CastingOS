@@ -53,7 +53,7 @@ fi
 /bin/casting-ui --splash 65 2>/dev/null || true
 mdev -s
 # Discover standard internal/optical storage and optional consumer infrared.
-for m in ahci ata_piix pata_acpi pata_amd pata_via virtio_pci virtio_blk nvme sr_mod sd_mod usb_storage uas isofs nls_cp437 nls_iso8859_1 nls_ascii nls_utf8 vfat ext4 rc_core ir_rc6_decoder ir_nec_decoder ir_rc5_decoder ene_ir ite_cir nuvoton_cir mceusb; do modprobe "$m" 2>/dev/null || true; done
+for m in rtc_cmos ahci ata_piix pata_acpi pata_amd pata_via virtio_pci virtio_blk nvme sr_mod sd_mod usb_storage uas isofs nls_cp437 nls_iso8859_1 nls_ascii nls_utf8 vfat ext4 rc_core ir_rc6_decoder ir_nec_decoder ir_rc5_decoder ene_ir ite_cir nuvoton_cir mceusb; do modprobe "$m" 2>/dev/null || true; done
 mdev -s
 if grep -qw casting.installed=1 /proc/cmdline; then
     /bin/casting-state || echo "Casting OS: installed storage unavailable" >/dev/console

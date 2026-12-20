@@ -141,7 +141,7 @@ def boot(firmware,send,terminal_test=False,wifi_test=False,codec="h264",audio=Fa
                 print(firmware,'boot installer no-drive guard, one-way live session, Standby and resumed receiver passed',flush=True)
             if terminal_test:
                 # Launcher Terminal app should activate VT2 and accept real keyboard commands.
-                key('right');key('right');key('ret');time.sleep(.7);key('t');time.sleep(.7)
+                key('f12');time.sleep(.7);key('t');time.sleep(.7)
                 screen(firmware+'-terminal-verified')
                 type_line('echo local-shell-ok >/dev/ttyS0')
                 wait_log('local-shell-ok')
@@ -173,7 +173,7 @@ def boot(firmware,send,terminal_test=False,wifi_test=False,codec="h264",audio=Fa
                     type_line("cat /run/ap.log >/dev/ttyS0",True)
                     wait_log("AP-ENABLED",15)
                     type_line("exit");time.sleep(.6)
-                    key("meta_l");key("right");key("right");key("right");key("ret");time.sleep(.6)
+                    key("meta_l");key("right");key("ret");key("ret");key("ret");time.sleep(.6)
                     screen(firmware+'-wifi-adapters')
                     key("ret");time.sleep(11)
                     screen(firmware+'-wifi-networks')
@@ -241,8 +241,8 @@ def boot(firmware,send,terminal_test=False,wifi_test=False,codec="h264",audio=Fa
                 shot=screen(firmware+'-miracast-return-verified')
                 pin_from_screen(shot)
             if local_audio:
-                # From Cast, two Left presses reach Settings; T opens audio diagnostics.
-                key('left');key('left');key('ret');key('t');time.sleep(.4)
+                # From Cast, one Right press reaches Settings; T opens audio diagnostics.
+                key('right');key('ret');key('t');time.sleep(.4)
                 screen(firmware+'-audio-ready-verified')
                 key('ret');wait_log('Test tone sent to',8);time.sleep(.3)
                 screen(firmware+'-audio-test-verified')
@@ -267,7 +267,7 @@ def boot(firmware,send,terminal_test=False,wifi_test=False,codec="h264",audio=Fa
                 thread.join(20);assert not thread.is_alive() and not error,(messages,error)
                 time.sleep(.5);assert 'saved to media player' in ocr('share-saved')
                 key('ret');time.sleep(.6)
-                for i in range(7):key('right')
+                for i in range(3):key('right')
                 key('ret');time.sleep(.7)
                 assert 'test-wallpaper.png' in ocr('share-library').replace(' ','-'),ocr('share-library-check')
                 key('ret');time.sleep(1)

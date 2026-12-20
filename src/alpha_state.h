@@ -58,8 +58,8 @@ static void apply_timezone(State *s){
     setenv("TZ",s->tz_name,1);tzset();
 }
 static void preference_text(const State *s,char *b,size_t n){
-    snprintf(b,n,"version=1\nsetup=%d\nlang=%d\nregion=%s\nzone=%s\nname=%s\nmode=%d\nvolume=%d\nmuted=%d\nclock=%d\nclock24=%d\nscale=%d\nmirror=%d\nsound=%d\nreduced=%d\nauto_time=%d\nauto_update=%d\naudio=%d\nperformance=%d\nstandby=%d\nstyle=%d\nwallpaper=%s\naudio_id=%s\n",
-        s->setup_done,s->language,s->region_code,s->tz_name,s->receiver_name,s->mode,s->volume,s->muted,s->clock_visible,s->clock_24,s->scale_mode,s->mirror,s->system_sounds,s->reduced_motion,s->auto_time,s->auto_update,s->audio_output,s->performance,s->standby_seconds,s->standby_style,s->wallpaper_name,s->audio_id);
+    snprintf(b,n,"version=1\nsetup=%d\nlang=%d\nregion=%s\nzone=%s\nname=%s\nmode=%d\nvolume=%d\nmuted=%d\nclock=%d\nclock24=%d\nscale=%d\nmirror=%d\nsound=%d\nreduced=%d\nauto_time=%d\nauto_update=%d\naudio=%d\nperformance=%d\nstandby=%d\nstyle=%d\nwallpaper=%s\naudio_id=%s\nrtc_sync=%d\nboot_animation=%d\nstart_receiver=%d\nstartup_page=%d\nstartup_mode=%d\nlauncher_motion=%d\nwallpaper_brightness=%d\nstatus_battery=%d\nstatus_network=%d\nstatus_audio=%d\nstatus_cast=%d\nallow_sharing=%d\nstandby_pairing=%d\ndiscovery=%d\nstats=%d\n",
+        s->setup_done,s->language,s->region_code,s->tz_name,s->receiver_name,s->mode,s->volume,s->muted,s->clock_visible,s->clock_24,s->scale_mode,s->mirror,s->system_sounds,s->reduced_motion,s->auto_time,s->auto_update,s->audio_output,s->performance,s->standby_seconds,s->standby_style,s->wallpaper_name,s->audio_id,s->rtc_sync,s->boot_animation,s->start_receiver,s->startup_page,s->startup_mode,s->launcher_motion,s->wallpaper_brightness,s->status_battery,s->status_network,s->status_audio,s->status_cast,s->allow_sharing,s->standby_pairing,s->discovery_on,s->stats_show);
 }
 static bool settings_store(const State *s){
     if(s->live||!s->state_available)return false;
@@ -73,8 +73,8 @@ static bool settings_store(const State *s){
     return ok;
 }
 static int bounded_num(const char *v,int lo,int hi,int old){char *end;long num=strtol(v,&end,10);return *v&&!*end&&num>=lo&&num<=hi?(int)num:old;}
-static void settings_load(State *s){
-    FILE *f=fopen(PREF_FILE,"r");char b[256];if(!f)return;
+static void settings_parse(State *s,FILE *f){
+    char b[256];
     while(fgets(b,sizeof b,f)){b[strcspn(b,"\r\n")]=0;char *v=strchr(b,'=');if(!v)continue;*v++=0;
 #define INT(N,F,L,H) if(!strcmp(b,N)) s->F=bounded_num(v,L,H,s->F)
         INT("setup",setup_done,0,1);else INT("lang",language,0,LANG_COUNT-1);
@@ -82,15 +82,21 @@ static void settings_load(State *s){
         else INT("clock",clock_visible,0,1);else INT("clock24",clock_24,0,1);else INT("scale",scale_mode,0,2);
         else INT("mirror",mirror,0,1);else INT("sound",system_sounds,0,1);else INT("reduced",reduced_motion,0,1);
         else INT("auto_time",auto_time,0,1);else INT("auto_update",auto_update,0,1);else INT("audio",audio_output,0,2);else INT("performance",performance,0,1);
-        else INT("standby",standby_seconds,0,3600);else INT("style",standby_style,0,1);
+        else INT("standby",standby_seconds,0,3600);else INT("style",standby_style,0,STANDBY_STYLE_COUNT-1);
+        else INT("rtc_sync",rtc_sync,0,1);else INT("boot_animation",boot_animation,0,1);else INT("start_receiver",start_receiver,0,1);
+        else INT("startup_page",startup_page,0,START_PAGE_COUNT-1);else INT("startup_mode",startup_mode,0,START_MODE_COUNT-1);else INT("launcher_motion",launcher_motion,0,MOTION_COUNT-1);
+        else INT("wallpaper_brightness",wallpaper_brightness,0,100);else INT("status_battery",status_battery,0,1);else INT("status_network",status_network,0,1);
+        else INT("status_audio",status_audio,0,1);else INT("status_cast",status_cast,0,1);else INT("allow_sharing",allow_sharing,0,1);
+        else INT("standby_pairing",standby_pairing,0,1);else INT("discovery",discovery_on,0,1);else INT("stats",stats_show,0,1);
 #undef INT
         else if(!strcmp(b,"wallpaper")&&share_name_valid(v))snprintf(s->wallpaper_name,sizeof s->wallpaper_name,"%.96s",v);
         else if(!strcmp(b,"audio_id")&&strlen(v)<64&&strspn(v,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_,-")==strlen(v))snprintf(s->audio_id,sizeof s->audio_id,"%.63s",v);
         else if(!strcmp(b,"zone")&&safe_timezone(v))snprintf(s->tz_name,sizeof s->tz_name,"%s",v);
         else if(!strcmp(b,"region")&&strlen(v)==2&&v[0]>='A'&&v[0]<='Z'&&v[1]>='A'&&v[1]<='Z')snprintf(s->region_code,3,"%.2s",v);
         else if(!strcmp(b,"name")&&*v&&strlen(v)<25&&strspn(v,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -")==strlen(v))snprintf(s->receiver_name,sizeof s->receiver_name,"%.24s",v);
-    }fclose(f);
+    }
 }
+static void settings_load(State *s){FILE *f=fopen(PREF_FILE,"r");if(f){settings_parse(s,f);fclose(f);}}
 static int signal_bars(int dbm){return dbm>=-50?4:dbm>=-65?3:dbm>=-75?2:dbm>=-90?1:0;}
 static bool status_refresh(State *s){
     int old_wifi=s->wifi_bars,old_battery=s->battery,old_ether=s->ethernet,old_charge=s->charging,old_present=s->battery_present,old_power=s->external_power,old_health=s->battery_health;
