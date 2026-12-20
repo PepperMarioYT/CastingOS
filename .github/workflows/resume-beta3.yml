@@ -1,0 +1,176 @@
+name: Resume Casting OS Beta 3 release (fixed senders)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/resume-beta3.yml'
+
+permissions:
+  contents: write
+concurrency:
+  group: casting-os-release-signing
+  cancel-in-progress: false
+env:
+  CASTING_OS_RELEASE_SHA: 3dd48dbba8b4a9b052cb341eb9674759883c952b
+
+jobs:
+  preflight:
+    if: github.repository == 'PepperMarioYT/CastingOS' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify exact previous draft and unchanged OS source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git fetch --depth=1 origin "$CASTING_OS_RELEASE_SHA"
+          # Recovery may change only the sender and release orchestration.
+          # All OS source, license, update key and active catalog bytes match
+          # the already tested/signed draft commit.
+          git diff --name-only "$CASTING_OS_RELEASE_SHA" "$GITHUB_SHA" | while IFS= read -r path; do
+            case "$path" in
+              native/kvcore.hpp|native/test_core.cpp|macos/build.sh|scripts/ci-native-attach.sh|scripts/ci-publish-beta3.sh|.github/workflows/resume-beta3.yml) ;;
+              *) echo "Unexpected source change: $path"; exit 1 ;;
+            esac
+          done
+          gh api "repos/$GITHUB_REPOSITORY/releases/490363319" > "$RUNNER_TEMP/draft.json"
+          jq -e --arg sha "$CASTING_OS_RELEASE_SHA" '
+            .tag_name=="v0.7-beta3" and .target_commitish==$sha and .draft==true and .prerelease==true and
+            (.assets|any(.name=="CastingOS-0.7-beta3-x86_64.iso" and .digest=="sha256:f3d11234428a01bad472eb1564b63737d28f82e1d3365035909f407fafce75b3")) and
+            (.assets|any(.name=="CastingOS-0.7-beta2-to-0.7-beta3.update.zip" and .digest=="sha256:79c119c1d4e36938106b0521bf83c9c6206485d6f44f924ef9030d6403617420")) and
+            (.assets|any(.name=="catalog.txt" and .digest=="sha256:2ab846b2ba17f8a1e3518928930c5fa2493e441daeaf1a7feb7c256be5247b9e"))
+          ' "$RUNNER_TEMP/draft.json" > /dev/null
+          echo "Existing Beta 3 OS draft verified; compiling corrected native senders only."
+
+  windows-sender:
+    needs: preflight
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Fetch release source
+        shell: bash
+        run: |
+          git init .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Build native Windows sender
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'Visual Studio C++ build tools not found' }
+          $batch = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+          $compile = 'call "' + $batch + '" && cl /nologo /std:c++17 /EHsc /O2 /MT native\windows.cpp /Fe:KVMCast.exe /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib gdiplus.lib ole32.lib ws2_32.lib'
+          cmd /d /s /c $compile
+          if ($LASTEXITCODE -ne 0) { throw 'Native Windows build failed' }
+          $p = Start-Process -FilePath '.\KVMCast.exe' -ArgumentList '--self-test' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw 'Native Windows self-test failed' }
+          Compress-Archive -Path 'KVMCast.exe','native/README.md','LICENSES/MIT.txt' -DestinationPath 'KVMCast-windows-x64.zip'
+      - name: Attach Windows executable to verified draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci-native-attach.sh KVMCast-windows-x64.zip
+
+  linux-sender:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Fetch release source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Build and test native Linux sender
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ pkg-config libgtk-3-dev libx11-dev
+          g++ -std=c++17 -O2 -pthread -Wall -Wextra native/linux.cpp -o KVMCast $(pkg-config --cflags --libs gtk+-3.0 x11)
+          ./KVMCast --self-test
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread native/test_core.cpp -o native-test
+          python3 native/test_core.py ./native-test
+          tar -czf KVMCast-linux-x86_64.tar.gz KVMCast native/README.md LICENSES/MIT.txt
+      - name: Attach Linux executable to verified draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci-native-attach.sh KVMCast-linux-x86_64.tar.gz
+
+  macos-sender:
+    needs: preflight
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - name: Fetch release source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Build universal native macOS app
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh macos/build.sh
+          mkdir macos/package
+          cp -R macos/build/KVMCast.app macos/package/
+          cp native/README.md LICENSES/MIT.txt macos/package/
+          ditto -c -k --keepParent macos/package KVMCast-macos-universal.zip
+      - name: Attach macOS app to verified draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci-native-attach.sh KVMCast-macos-universal.zip
+
+  publish:
+    needs: [preflight, windows-sender, linux-sender, macos-sender]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: release
+    steps:
+      - name: Fetch exact tested source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir "$RUNNER_TEMP/release-assets"
+      - name: Download and check draft assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci-publish-beta3.sh fetch "$RUNNER_TEMP/release-assets"
+      - name: Sign native sender checksums with production key
+        shell: bash
+        env:
+          CASTING_OS_SIGNING_KEY: ${{ secrets.CASTING_OS_SIGNING_KEY }}
+        run: bash scripts/ci-publish-beta3.sh sign-native "$RUNNER_TEMP/release-assets"
+      - name: Publish verified prerelease and activate signed catalog
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci-publish-beta3.sh publish "$RUNNER_TEMP/release-assets"

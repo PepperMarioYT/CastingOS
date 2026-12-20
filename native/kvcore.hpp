@@ -166,7 +166,7 @@ inline int self_test(){
     return 0;
 }
 template<class Capture,class Status> void cast(const std::string& ip,const std::string& pin,unsigned p,std::atomic<bool>& stop,Capture capture,Status status){
-    Client client(ip,p);status("Casting screen. Press Stop to disconnect.");
+    Client client(ip,pin,p);status("Casting screen. Press Stop to disconnect.");
     while(!stop){
         auto next=std::chrono::steady_clock::now()+std::chrono::milliseconds(67);
         Frame f=capture();if(stop)break;client.send_frame(f);
