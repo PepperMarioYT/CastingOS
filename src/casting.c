@@ -33,6 +33,7 @@
 #include <sys/wait.h>
 #include <sys/utsname.h>
 #include "font_atlas.h"
+#include "auto_update.h"
 
 enum { W=854,H=480, MAX_INPUT=32 };
 enum page { SETUP, HOME, CAST_CONFIG, DIAG, INSTALL, POWER, ERROR, WIFI, DISPLAY_SETTINGS, NETWORK_SETTINGS, CLOCK_APP, SYSTEM_SETTINGS, LOCAL_MEDIA, MIRACAST_INFO, AUDIO_INFO, DEBUG_MODE, ABOUT_APP, WIFI_CONFIRM, MIRACAST_DRIVER, STANDBY, OOBE_HELLO, OOBE_LANGUAGE, OOBE_REGION, OOBE_ZONE, OOBE_NAME, OOBE_MODE, OOBE_FINISH, SHARE_DIALOG, AUDIO_SELECT, UPDATE_APP };
@@ -62,7 +63,7 @@ typedef struct {
     char legacy_iface[16],driver_message[160];
     bool state_available,setup_active,setup_done,restart_requested,install_scan,install_request,install_scanning,install_busy;
     int language,region_choice,zone_choice,hello_index,install_stage,disk_count,disk_choice,power_choice,standby_seconds,wifi_bars,battery,osd_type;
-    bool ethernet,charging;
+    bool ethernet,charging,battery_present,external_power;
     char region_code[3],tz_name[72],install_status[120];
     DiskChoice disks[8];
     long long hello_start,osd_until;
@@ -72,7 +73,8 @@ typedef struct {
     char share_name[SHARE_NAME+1],share_peer[16],share_message[100],wallpaper_name[SHARE_NAME+1];
     uint64_t share_size;
     int update_action,update_percent,update_step,update_total;
-    bool update_busy,update_confirm;
+    bool update_busy,update_confirm,auto_update,update_paused;
+    int update_countdown;
     char update_phase[24],update_label[49],update_message[120],release_label[49];
     int audio_choice,audio_count;
     char audio_id[64],audio_ids[17][64],audio_labels[17][64];
@@ -597,7 +599,9 @@ static void render_body(const State *s){
             if(!strcmp(s->update_phase,"available")){snprintf(b,sizeof b,"%d update%s available",s->update_total,s->update_total==1?"":"s");center(246,b,3,225);}
             else center(246,s->live?"Installed systems only":s->update_busy?"Checking for updates...":!strcmp(s->update_phase,"current")||!strcmp(s->update_phase,"complete")?"Casting OS is up to date":"",3,220);
             if(s->update_message[0])fit_text(80,302,s->update_message,694,2,185);
-            center(441,s->update_busy?"Please wait":s->live?"Esc back":!strcmp(s->update_phase,"available")?"Enter install / F5 check again / Esc back":"Enter check / Esc back",2,155);
+            if(s->update_paused)center(341,"Automatic installation paused: install manually to resume",2,185);
+            if(s->state_available)center(370,s->auto_update?"Automatic updates: On / A to turn off":"Automatic updates: Off / A to turn on",2,215);
+            center(441,s->update_busy?(!strcmp(s->update_phase,"checking")?"Checking / Esc back":"Please wait"):s->live?"Esc back":!strcmp(s->update_phase,"available")?"Enter install / F5 check again / Esc back":"Enter check / Esc back",2,155);
         }break;}
     case AUDIO_SELECT:{
         center(58,"Audio devices",4,245);
@@ -652,6 +656,11 @@ static void render_body(const State *s){
         else {center(200,s->clock,4,235);center(253,s->date,2,185);}
         if(s->mode==1&&s->receiver_active&&s->address[0]){center(356,s->receiver_name,2,165);center(390,s->pin,3,215);}
         if(wallpaper_ready&&s->wallpaper_name[0])for(size_t i=0;i<W*H;i++)canvas[i]=(uint8_t)(canvas[i]+(unsigned)wallpaper_gray[i]*(255-canvas[i])/255);
+        if(s->update_countdown>0){
+            char b[96];snprintf(b,sizeof b,"Updating in %d seconds",s->update_countdown);
+            rect(0,418,W,62,0);center(427,b,2,235);
+            center(452,"Press any key to postpone / May restart multiple times",2,180);
+        }
         break;
     case SETUP:
         menu_hero(setup_icons[s->setup_index],190);
@@ -751,7 +760,7 @@ static bool load_wallpaper(const char *name){
     }
     kvc_stop(&image);wallpaper_ready=true;return true;
 }
-static void state_init(State *s,bool live){memset(s,0,sizeof *s);s->live=live;s->page=live?SETUP:HOME;s->boot=-1;s->mode=1;s->clock_visible=true;s->clock_24=true;s->discovery_on=true;s->volume=75;s->wifi_bars=-1;s->battery=-1;s->standby_seconds=120;s->brightness=-1;strcpy(s->release_label,"0.7-beta1");strcpy(s->region_code,"US");s->output_count=1;s->system_sounds=true;s->auto_time=true;strcpy(s->receiver_name,"Casting OS");strcpy(s->wfd_status,"Enter to start Wi-Fi Direct discovery");update_clock(s);s->has_network=network_present();s->cores=(int)sysconf(_SC_NPROCESSORS_ONLN);FILE *f=fopen("/proc/meminfo","r");if(f){unsigned kb=0;if(fscanf(f,"MemTotal: %u kB",&kb)==1)s->ram_mib=kb/1024;fclose(f);}}
+static void state_init(State *s,bool live){memset(s,0,sizeof *s);s->live=live;s->page=live?SETUP:HOME;s->boot=-1;s->mode=1;s->clock_visible=true;s->clock_24=true;s->discovery_on=true;s->volume=75;s->wifi_bars=-1;s->battery=-1;s->standby_seconds=120;s->brightness=-1;strcpy(s->release_label,"0.7-beta1");strcpy(s->region_code,"US");s->output_count=1;s->system_sounds=true;s->auto_time=true;s->auto_update=true;strcpy(s->receiver_name,"Casting OS");strcpy(s->wfd_status,"Enter to start Wi-Fi Direct discovery");update_clock(s);s->has_network=network_present();s->cores=(int)sysconf(_SC_NPROCESSORS_ONLN);FILE *f=fopen("/proc/meminfo","r");if(f){unsigned kb=0;if(fscanf(f,"MemTotal: %u kB",&kb)==1)s->ram_mib=kb/1024;fclose(f);}}
 static bool handle(State *s,unsigned key){
     if(s->driver_switching||s->install_busy)return true;
     bool enter=key==KEY_ENTER||key==KEY_KPENTER;
@@ -770,7 +779,10 @@ static bool handle(State *s,unsigned key){
     }return false;}
     if(s->setup_active&&s->page==WIFI&&key==KEY_F10){wifi_ui_leave(&s->wifi);s->page=OOBE_NAME;snprintf(s->name_input,sizeof s->name_input,"%s",s->receiver_name);return true;}
     if(s->page==UPDATE_APP){
-        if(s->update_busy)return true;
+        if(s->update_busy){
+            if(!strcmp(s->update_phase,"checking")&&key==KEY_ESC){s->page=SYSTEM_SETTINGS;return true;}
+            return true;
+        }
         if(s->update_confirm){
             if(direction){s->modal_choice=1-s->modal_choice;return true;}
             if(key==KEY_ESC||(enter&&!s->modal_choice)){s->update_confirm=false;return true;}
@@ -778,6 +790,7 @@ static bool handle(State *s,unsigned key){
             return false;
         }
         if(key==KEY_ESC){s->page=SYSTEM_SETTINGS;return true;}
+        if(s->state_available&&key==KEY_A){s->auto_update=!s->auto_update;return true;}
         if(s->state_available&&enter&&!strcmp(s->update_phase,"available")){
             if(s->connected||s->mode==0){strcpy(s->update_message,"Disconnect casting and return to KVMCast first.");return true;}
             s->update_confirm=true;s->modal_choice=0;return true;
@@ -1317,6 +1330,13 @@ static int test(void){
     int fixed_test=test_fixed_chrome();if(fixed_test)return fixed_test;
     int motion_test=test_motion_policy();if(motion_test)return motion_test;
     int full_test=test_full_screen_motion();if(full_test)return full_test;
+    state_init(&s,false);s.page=UPDATE_APP;s.state_available=true;
+    if(!s.auto_update||!handle(&s,KEY_A)||s.auto_update)return 84;
+    char pref[1024];preference_text(&s,pref,sizeof pref);
+    if(!strstr(pref,"auto_update=0\n")||!handle(&s,KEY_A)||!s.auto_update)return 85;
+    state_init(&s,true);s.page=UPDATE_APP;
+    if(handle(&s,KEY_A)||!s.auto_update)return 86;
+    puts("Automatic update preference defaults on, can be toggled on installed systems only.");
     puts("All UI state, output policy and scaling checks passed.");return wifi_ui_test();
 }
 /* A dedicated kernel virtual terminal handles the shell. Keep the receiver
@@ -1404,7 +1424,7 @@ int main(int argc,char **argv){
     bool ctrl[MAX_INPUT]={0},alt[MAX_INPUT]={0},shift[MAX_INPUT]={0},caps=false;
     long long clock_due=0,clock_started=0,retry_due=0;bool old_video=false,old_connected=false;
     ScreenKey last_key=screen_key(&s);MenuMotion menu={0};CastMotion cast={0};State shown=s;
-    uint64_t stat_bytes=0;pid_t clock_pid=0,chime_pid=0,export_pid=0,driver_pid=0,install_pid=0,resume_pid=0;long long resume_due=0;pid_t update_pid=0;int update_job=0;long long check_due=0;bool boot_checked=false;
+    uint64_t stat_bytes=0;pid_t clock_pid=0,chime_pid=0,export_pid=0,driver_pid=0,install_pid=0,resume_pid=0;long long resume_due=0;pid_t update_pid=0;int update_job=0;long long check_due=0;bool boot_checked=false,boot_ready=false,update_verified=false;AutoUpdatePolicy auto_policy={0};
     long long last_input=kvc_now(),status_due=0,store_due=0;char saved_pref[1024]={0};preference_text(&s,saved_pref,sizeof saved_pref);
     name_save(&s);audio_pref(&s);wfd_status(&s);
     s.has_network=network_present();s.boot=-1;receiver_state(&s,&k);
@@ -1455,6 +1475,7 @@ int main(int argc,char **argv){
             if(!(fds[i].revents&POLLIN))continue;
             struct input_event e;while(read(fds[i].fd,&e,sizeof e)==sizeof e){
                 if(e.type!=EV_KEY)continue;
+                if(e.value&&foreground&&!switched&&ui_foreground(tty))last_input=kvc_now();
                 if(e.code==KEY_LEFTCTRL||e.code==KEY_RIGHTCTRL){ctrl[i]=e.value!=0;continue;}
                 if(e.code==KEY_LEFTALT||e.code==KEY_RIGHTALT){alt[i]=e.value!=0;continue;}
                 if(e.code==KEY_LEFTSHIFT||e.code==KEY_RIGHTSHIFT){shift[i]=e.value!=0;continue;}
@@ -1516,22 +1537,36 @@ int main(int argc,char **argv){
             if(ret==update_pid){
                 int code=WIFEXITED(status)?WEXITSTATUS(status):1;
                 int job=update_job;update_pid=0;update_job=0;s.update_busy=false;update_read(&s);changed=true;
+                if(job==3)boot_ready=code==0||code==11;
+                if(job==1){
+                    update_verified=code==0&&!strcmp(s.update_phase,"available")&&s.update_total>0;
+                    check_due=now_status+(code==0?UPDATE_CHECK_MS:UPDATE_RETRY_MS);
+                    if(code!=0){strcpy(s.update_phase,"error");if(!s.update_message[0])strcpy(s.update_message,"Update service could not finish.");}
+                }
                 if(code==10){s.page=UPDATE_APP;s.update_busy=true;s.restart_requested=true;s.power_requested=true;}
                 else if(code==11&&job==3){s.page=UPDATE_APP;s.update_action=3;s.update_busy=true;}
-                else if(job==3&&!strcmp(s.update_phase,"error")&&!s.setup_active){s.page=UPDATE_APP;}
+                else if(job==3&&!boot_ready&&!s.setup_active){s.page=UPDATE_APP;strcpy(s.update_phase,"error");if(!s.update_message[0])strcpy(s.update_message,"Could not confirm the current system.");}
                 else if(code!=0&&!s.update_message[0])strcpy(s.update_message,"Update service could not finish.");
             }
         }
-        if(s.state_available&&s.setup_done&&boot_checked&&!update_pid&&!s.update_action&&!s.update_busy&&
-            s.page==HOME&&!s.connected&&s.mode==1&&s.address[0]&&access("/etc/casting-update-signers",R_OK)==0&&now_status>=check_due){
-            check_due=now_status+21600000;update_job=1;update_pid=start_helper("/bin/casting-update","check");if(update_pid<0)update_pid=0;
+        if(s.state_available&&s.setup_done&&boot_ready&&!update_pid&&!s.update_action&&!s.update_busy&&
+            foreground&&(s.page==HOME||s.page==STANDBY)&&!video&&k.client<0&&share.client<0&&share.phase==SHARE_IDLE&&
+            !s.connected&&s.mode==1&&wfd.pid<=0&&s.address[0]&&access("/etc/casting-update-signers",R_OK)==0&&now_status>=check_due){
+            check_due=now_status+UPDATE_RETRY_MS;s.update_action=1;
         }
         if(s.update_action&&!update_pid){
             int action=s.update_action;s.update_action=0;
-            if(action!=1&&(s.connected||s.mode!=1)){s.update_busy=false;strcpy(s.update_phase,"error");strcpy(s.update_message,"Disconnect casting before installing.");}
-            else{
-                if(action!=1){share_stop(&share);kvc_stop(&k);s.receiver_active=false;s.media_show=s.media_playing=false;video=false;}
-                update_job=action==1?1:2;update_pid=start_helper("/bin/casting-update",action==1?"check":action==2?"start":"continue");
+            if(action==1){
+                update_verified=false;unlink("/run/casting-update/status");
+                strcpy(s.update_phase,"checking");s.update_message[0]=0;
+            }
+            if(action==4)status_refresh(&s);
+            if(action!=1&&(s.connected||k.client>=0||share.client>=0||share.phase!=SHARE_IDLE||s.mode!=1||wfd.pid>0||
+                ((action==2||action==4)&&!update_verified)||(action==4&&(!boot_ready||!foreground||(s.battery_present&&!s.external_power))))){
+                update_verified=false;s.update_busy=false;strcpy(s.update_phase,"error");strcpy(s.update_message,"Cannot install now. Check for updates again when idle.");
+            }else{
+                if(action!=1){update_verified=false;share_stop(&share);kvc_stop(&k);s.receiver_active=false;s.media_show=s.media_playing=false;video=false;}
+                update_job=action==1?1:2;update_pid=start_helper("/bin/casting-update",action==1?"check":action==2?"start":action==4?"start-auto":"continue");
                 s.update_busy=update_pid>0;if(!s.update_busy){update_pid=0;strcpy(s.update_phase,"error");strcpy(s.update_message,"Could not start update service.");}
             }
             changed=true;
@@ -1682,6 +1717,31 @@ int main(int argc,char **argv){
         now_foreground=ui_foreground(tty);
         if(now_foreground!=foreground)changed=true;
         foreground=now_foreground;
+        /* Evaluate after local keys, pending connections, media, Wi-Fi and VT
+           events. The countdown never closes the receiver or steals focus. */
+        if(auto_policy.deadline&&tick>=auto_policy.deadline)status_refresh(&s);
+        bool paused=s.state_available&&access("/run/casting-state/updates/auto-blocked",F_OK)==0;
+        if(paused!=s.update_paused){s.update_paused=paused;changed=true;}
+        AutoUpdateConditions conditions={
+            .enabled=s.auto_update,.installed=s.state_available&&s.setup_done&&!s.live,.boot_ok=boot_ready,
+            .verified=update_verified&&!strcmp(s.update_phase,"available"),
+            .standby=s.page==STANDBY,.foreground=foreground&&!display_suspended,
+            .idle=s.mode==1&&!s.connected&&k.client<0&&!k.authenticated&&!video&&wfd.pid<=0&&
+                  share.client<0&&share.phase==SHARE_IDLE&&!s.media_show&&!s.media_playing&&
+                  wav_pid<=0&&audio_test_pid<=0&&debug_pid<=0&&driver_pid<=0&&install_pid<=0&&
+                  !s.driver_switching&&!s.install_busy&&!s.power_requested&&!s.setup_active,
+            .online=s.address[0]!=0,.power_ok=!s.battery_present||s.external_power,
+            .worker_free=!update_pid&&!s.update_action&&!s.update_busy,.unblocked=!s.update_paused
+        };
+        int countdown=auto_update_poll(&auto_policy,conditions,tick,last_input);
+        if(countdown<0){
+            /* Start only from the freshly verified plan. The same signed A/B
+               installer as manual updates revalidates it before writing. */
+            s.update_countdown=0;s.page=UPDATE_APP;s.update_action=4;
+            s.update_busy=true;s.update_confirm=false;strcpy(s.update_phase,"installing");
+            strcpy(s.update_message,"Preparing update...");
+            share_stop(&share);kvc_stop(&k);s.receiver_active=false;changed=true;
+        }else if(countdown!=s.update_countdown){s.update_countdown=countdown;changed=true;}
         bool animate=!(s.reduced_motion||s.performance);
         if(s.live&&s.page==HOME){s.live_entered=true;s.back=HOME;}
         if(s.live_entered&&s.page==SETUP){s.page=HOME;s.back=HOME;changed=true;}

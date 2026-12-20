@@ -2,7 +2,7 @@ CC ?= gcc
 CFLAGS ?= -O2 -std=c11 -Wall -Wextra -Werror
 
 .PHONY: test preview
-build/tests/casting-ui: src/casting.c src/media_share.c src/kvmcast.c src/kvmcast.h src/media_wire.h src/font_atlas.h src/media_share.h src/alpha_state.h src/wifi_ui.c src/wifi_ui.h src/outputs.c src/outputs.h src/wfd_client.c src/wfd_client.h src/wfd_shared.h
+build/tests/casting-ui: src/casting.c src/media_share.c src/kvmcast.c src/kvmcast.h src/media_wire.h src/font_atlas.h src/media_share.h src/alpha_state.h src/auto_update.h src/wifi_ui.c src/wifi_ui.h src/outputs.c src/outputs.h src/wfd_client.c src/wfd_client.h src/wfd_shared.h
 	mkdir -p build/tests
 	$(CC) $(CFLAGS) src/casting.c src/media_share.c src/kvmcast.c src/wifi_ui.c src/outputs.c src/wfd_client.c -lz -lm -o $@
 
@@ -49,6 +49,11 @@ test-beta: test
 	python3 tests/test_share.py
 	python3 tests/test_photo.py
 
+build/tests/test-auto-update: tests/test_auto_update.c src/auto_update.h
+	mkdir -p build/tests
+	$(CC) $(CFLAGS) $< -o $@
+
 .PHONY: test-updates
-test-updates: test-beta
+test-updates: test-beta build/tests/test-auto-update
+	build/tests/test-auto-update
 	python3 tests/test_updates.py

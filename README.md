@@ -112,6 +112,20 @@ unencrypted and restricted to trusted local networks. See BETA-NOTES.md.
   mount it manually **read-only** at /run/media; never mount an unknown internal
   partition. Esc stops playback and returns to the launcher.
 
+## Automatic updates (development)
+
+In builds with automatic installation, installed devices check the signed
+update catalog at startup when idle and every six hours thereafter.
+Automatic installation defaults to On; open Settings, press U, then A to
+switch it off or on. It runs only on idle Standby after a 30-second warning,
+never during casting or media transfers, and waits for external power on
+battery-equipped devices. Press any key during the warning to postpone.
+Manual checks and installation remain available. Live USB sessions cannot
+update. See UPDATE-PROTOCOL.md for the A/B recovery and signing design.
+
+The already-staged Beta 1 image predates this change. The development
+source does not activate the update catalog or publish the draft release.
+
 ## External displays and Miracast (0.6)
 
 Connect a TV or monitor by HDMI, VGA or another supported GPU connector.

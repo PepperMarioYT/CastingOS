@@ -1,6 +1,14 @@
 #!/bin/sh
 # Shared update validation logic. No network, reboot or block-device operations.
 # All paths and filenames written by this module are fixed or caller-controlled.
+# Write a durable hold before starting any installation. It survives a crash,
+# failed download, or rollback. A completed chain removes it; an explicit
+# manual installation can retry while it is present.
+update_auto_begin(){
+    [ "$2" != start-auto ] || [ ! -e "$1/auto-blocked" ] || return 1
+    touch "$1/auto-blocked" && sync
+}
+update_auto_complete(){ rm -f "$1/auto-blocked" && sync; }
 update_hash(){ sha256sum "$1" | cut -d' ' -f1; }
 update_verify(){
     ssh-keygen -Y verify -f "$UPDATE_SIGNERS" -I casting-os-release -n casting-os-update -s "$2" < "$1" >/dev/null 2>&1

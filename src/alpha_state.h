@@ -58,8 +58,8 @@ static void apply_timezone(State *s){
     setenv("TZ",s->tz_name,1);tzset();
 }
 static void preference_text(const State *s,char *b,size_t n){
-    snprintf(b,n,"version=1\nsetup=%d\nlang=%d\nregion=%s\nzone=%s\nname=%s\nmode=%d\nvolume=%d\nmuted=%d\nclock=%d\nclock24=%d\nscale=%d\nmirror=%d\nsound=%d\nreduced=%d\nauto_time=%d\naudio=%d\nperformance=%d\nstandby=%d\nstyle=%d\nwallpaper=%s\naudio_id=%s\n",
-        s->setup_done,s->language,s->region_code,s->tz_name,s->receiver_name,s->mode,s->volume,s->muted,s->clock_visible,s->clock_24,s->scale_mode,s->mirror,s->system_sounds,s->reduced_motion,s->auto_time,s->audio_output,s->performance,s->standby_seconds,s->standby_style,s->wallpaper_name,s->audio_id);
+    snprintf(b,n,"version=1\nsetup=%d\nlang=%d\nregion=%s\nzone=%s\nname=%s\nmode=%d\nvolume=%d\nmuted=%d\nclock=%d\nclock24=%d\nscale=%d\nmirror=%d\nsound=%d\nreduced=%d\nauto_time=%d\nauto_update=%d\naudio=%d\nperformance=%d\nstandby=%d\nstyle=%d\nwallpaper=%s\naudio_id=%s\n",
+        s->setup_done,s->language,s->region_code,s->tz_name,s->receiver_name,s->mode,s->volume,s->muted,s->clock_visible,s->clock_24,s->scale_mode,s->mirror,s->system_sounds,s->reduced_motion,s->auto_time,s->auto_update,s->audio_output,s->performance,s->standby_seconds,s->standby_style,s->wallpaper_name,s->audio_id);
 }
 static bool settings_store(const State *s){
     if(s->live||!s->state_available)return false;
@@ -81,7 +81,7 @@ static void settings_load(State *s){
         else INT("mode",mode,0,1);else INT("volume",volume,0,100);else INT("muted",muted,0,1);
         else INT("clock",clock_visible,0,1);else INT("clock24",clock_24,0,1);else INT("scale",scale_mode,0,2);
         else INT("mirror",mirror,0,1);else INT("sound",system_sounds,0,1);else INT("reduced",reduced_motion,0,1);
-        else INT("auto_time",auto_time,0,1);else INT("audio",audio_output,0,2);else INT("performance",performance,0,1);
+        else INT("auto_time",auto_time,0,1);else INT("auto_update",auto_update,0,1);else INT("audio",audio_output,0,2);else INT("performance",performance,0,1);
         else INT("standby",standby_seconds,0,3600);else INT("style",standby_style,0,1);
 #undef INT
         else if(!strcmp(b,"wallpaper")&&share_name_valid(v))snprintf(s->wallpaper_name,sizeof s->wallpaper_name,"%.96s",v);
@@ -93,8 +93,8 @@ static void settings_load(State *s){
 }
 static int signal_bars(int dbm){return dbm>=-50?4:dbm>=-65?3:dbm>=-75?2:dbm>=-90?1:0;}
 static bool status_refresh(State *s){
-    int old_wifi=s->wifi_bars,old_battery=s->battery,old_ether=s->ethernet,old_charge=s->charging;
-    s->wifi_bars=-1;s->battery=-1;s->ethernet=false;s->charging=false;
+    int old_wifi=s->wifi_bars,old_battery=s->battery,old_ether=s->ethernet,old_charge=s->charging,old_present=s->battery_present,old_power=s->external_power;
+    s->wifi_bars=-1;s->battery=-1;s->ethernet=false;s->charging=false;s->battery_present=false;s->external_power=false;
     glob_t g={0};char path[256],b[80];
     if(glob("/sys/class/net/*",0,NULL,&g)==0)for(size_t i=0;i<g.gl_pathc;i++){
         const char *p=g.gl_pathv[i],*name=strrchr(p,'/');if(!name||!strcmp(name+1,"lo"))continue;
@@ -108,12 +108,18 @@ static bool status_refresh(State *s){
         if(p&&sscanf(p+1," %x %f %f",&st,&quality,&level)==3&&level<0&&level>=-120){int bars=signal_bars((int)level);if(bars>s->wifi_bars)s->wifi_bars=bars;}
     }fclose(f);}
     if(glob("/sys/class/power_supply/*",0,NULL,&g)==0)for(size_t i=0;i<g.gl_pathc;i++){
-        snprintf(path,sizeof path,"%s/type",g.gl_pathv[i]);if(!read_line(path,b,sizeof b)||strcmp(b,"Battery"))continue;
+        snprintf(path,sizeof path,"%s/type",g.gl_pathv[i]);if(!read_line(path,b,sizeof b))continue;
+        if(strcmp(b,"Battery")){
+            snprintf(path,sizeof path,"%s/online",g.gl_pathv[i]);
+            if(read_line(path,b,sizeof b)&&!strcmp(b,"1"))s->external_power=true;
+            continue;
+        }
+        if(s->battery_present)continue;
+        s->battery_present=true;
         snprintf(path,sizeof path,"%s/capacity",g.gl_pathv[i]);if(read_line(path,b,sizeof b))s->battery=bounded_num(b,0,100,-1);
         snprintf(path,sizeof path,"%s/status",g.gl_pathv[i]);if(read_line(path,b,sizeof b))s->charging=!strcmp(b,"Charging")||!strcmp(b,"Full");
-        break;
     }globfree(&g);
-    return old_wifi!=s->wifi_bars||old_battery!=s->battery||old_ether!=s->ethernet||old_charge!=s->charging;
+    return old_wifi!=s->wifi_bars||old_battery!=s->battery||old_ether!=s->ethernet||old_charge!=s->charging||old_present!=s->battery_present||old_power!=s->external_power;
 }
 static void installer_load(State *s){
     FILE *f=fopen(INSTALL_DIR "/disks","r");char b[180];s->disk_count=0;s->disk_choice=0;

@@ -12,6 +12,17 @@ with tempfile.TemporaryDirectory(dir=TMP) as tmp:
     env=dict(os.environ,UPDATE_SIGNERS=str(signers))
     def shell(code,*args,check=True):
         return call('bash','-c','set -eu; . "$1"; shift; '+code,'--',engine,*args,env=env,check=check)
+    # A failed/interrupted automatic installation leaves a persistent hold.
+    hold=t/'hold';hold.mkdir()
+    shell('update_auto_begin "$1" start-auto',hold)
+    assert (hold/'auto-blocked').is_file()
+    assert shell('update_auto_begin "$1" start-auto',hold,check=False).returncode
+    shell('update_auto_begin "$1" start',hold)
+    assert (hold/'auto-blocked').is_file()
+    shell('update_auto_complete "$1"',hold)
+    assert not (hold/'auto-blocked').exists()
+    shell('update_auto_begin "$1" start-auto',hold)
+    print('Persistent auto-install hold blocks retries until successful completion; manual retry allowed')
     def slot(seq,label,kernel,ram,metadata=None):
         p=t/label;p.mkdir();(p/'vmlinuz').write_bytes(kernel);(p/'initramfs.cpio.gz').write_bytes(ram)
         (p/'release').write_text(f'{seq} {label}\n')

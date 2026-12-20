@@ -5,16 +5,32 @@
 New installations create a 768 MiB FAT32 boot partition with A/B system
 slots and a separate ext4 settings/media/update journal partition.
 An installed device checks the repository every six hours while idle
-or when you open Launcher → Settings → System updates (U).
-Live sessions cannot install updates. Updating requires user approval;
-the confirmation explains **Your computer may restart multiple times**.
-The confirmed list is frozen, then each consecutive release is installed
-and trial-booted before the next is attempted. The system keeps media,
+in the launcher or Standby, or when you open Launcher → Settings → System
+updates (U). Failed background checks retry after 15 minutes when idle.
+Live sessions cannot install updates. Automatic installation is enabled
+by default in builds containing the auto-update feature; press A on
+System updates to toggle it. The preference persists across restarts.
+Manual installation is still available and requires confirmation.
+
+Automatic installation waits for a successful boot confirmation, a freshly
+verified update plan, an idle Standby screen for at least 60 seconds without
+keyboard activity, a network address, and (on battery-equipped machines)
+external power. KVMCast remains available during the 30-second visible
+warning; pressing any key or starting a connection cancels the countdown
+and postpones another attempt for 30 minutes. Active casting, media sharing,
+local media playback, Miracast mode, setup, debug and other foreground
+apps block unattended installation. Once the warning expires, the receiver
+is stopped and the existing signed updater takes over. The device may
+restart multiple times. The confirmed list is frozen, then each consecutive
+release is installed and trial-booted before the next is attempted. The system keeps media,
 settings and Wi-Fi configuration in the separate state partition.
 
 GRUB consumes the trial before booting the new image. If it cannot boot,
 restart the machine to return to the last confirmed image. The next
-normal boot reports the rollback and stops the chain. A healthy UI
+normal boot reports the rollback and stops the chain. An installation hold
+is persisted before writing; failure, interruption or rollback stops
+unattended retries even after another reboot. A successful manually
+confirmed update chain clears the hold. A healthy UI
 confirms the slot; this is not a full hardware/performance health test
 and does not include an automatic watchdog for hangs. This design does
 not protect against storage hardware failure or every possible power
@@ -84,8 +100,8 @@ or automatic key rotation.
    remain available on the previous release; the previous signed catalog
    must be committed to main. The workflow signs the new edge and the
    extended catalog and attaches them to the draft. It never publishes
-   a release and never commits the catalog. GitHub Actions signing has
-   not been exercised with a production secret yet.
+   a release and never commits the catalog. GitHub Actions successfully signed and verified the Beta 1 draft using
+   the production secret; no catalog has been publicly activated.
 5. Review the assets, check the published key fingerprint and verify on
    a disposable installed VM. Publish the prerelease only after review.
    Copy the matching signed `catalog.txt` and `catalog.txt.sig` from that

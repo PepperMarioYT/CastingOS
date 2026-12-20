@@ -18,7 +18,7 @@ status(){
 }
 stop_chain(){ rm -f "$STORE/resume"; sync; }
 fail(){
-    if [ "${action:-}" = start ] || [ "${action:-}" = continue ]; then stop_chain; rm -rf "$STORE/work"; fi
+    if [ "${action:-}" = start ] || [ "${action:-}" = start-auto ] || [ "${action:-}" = continue ]; then stop_chain; rm -rf "$STORE/work"; fi
     status error "$*"; exit 1
 }
 cleanup(){
@@ -105,7 +105,7 @@ resume_plan(){
     [ "$total" -le 64 ] || fail "Update sequence too long."
     step=$((current-beginning+1));percent=$(((step-1)*100/total))
     if [ "$current" = "$target" ]; then
-        stop_chain;step=$total;percent=100;label=$current_label;status complete "Casting OS is up to date.";exit 0
+        update_auto_complete "$STORE" || fail "Could not clear the update hold.";stop_chain;step=$total;percent=100;label=$current_label;status complete "Casting OS is up to date.";exit 0
     fi
     update_catalog_plan "$STORE/catalog.txt" "$current" "$current_label" "$RUN/plan" ||
         fail "The saved update list could not be verified."
@@ -169,7 +169,9 @@ case "$action" in
 check)
     if [ -e "$STORE/resume" ] || [ -e "$STORE/pending" ]; then fail "An update is already pending.";fi
     check_catalog ;;
-start)
+start|start-auto)
+    [ ! -e "$STORE/resume" ] && [ ! -e "$STORE/pending" ] || { status error "An update is already pending.";exit 1; }
+    if [ "$action" = start-auto ] && [ -e "$STORE/auto-blocked" ]; then status error "Automatic installation paused. Install manually to resume.";exit 1;fi
     [ -s "$RUN/plan" ] && [ -s "$RUN/catalog.txt" ] && [ -s "$RUN/catalog.txt.sig" ] || fail "Check for updates first."
     check_key
     update_catalog_plan "$RUN/catalog.txt" "$current" "$current_label" "$RUN/approved" ||
@@ -177,6 +179,7 @@ start)
     cmp "$RUN/approved" "$RUN/plan" || fail "Update list changed. Check again."
     target=$(tail -1 "$RUN/approved" | cut -d' ' -f2)
     [ -n "$target" ] && [ "$target" -gt "$current" ] || fail "No new updates."
+    update_auto_begin "$STORE" "$action" || fail "Could not prepare the update hold."
     cp "$RUN/catalog.txt" "$RUN/catalog.txt.sig" "$STORE/"
     printf '%s %s\n' "$current" "$target" > "$STORE/resume.tmp"
     sync;mv "$STORE/resume.tmp" "$STORE/resume";sync
