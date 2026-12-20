@@ -145,8 +145,8 @@ static bool wallpaper_ready;
 typedef struct {unsigned w,h;} UiSize;
 static UiSize ui_size(unsigned fw,unsigned fh,int detail){
     if(!fw||!fh)return (UiSize){W,H};
-    unsigned limh=detail?1024:480,w=fw,h=fh;
-    if(w>1280){h=(unsigned)((uint64_t)fh*1280/fw);w=1280;}
+    unsigned limw=detail?1280:854,limh=1024,w=fw,h=fh;
+    if(w>limw){h=(unsigned)((uint64_t)fh*limw/fw);w=limw;}
     if(h>limh){w=(unsigned)((uint64_t)fw*limh/fh);h=limh;}
     return (UiSize){w?w:1,h?h:1};
 }
@@ -434,7 +434,7 @@ static const char *setting_value(const State *s,enum settings_option id,char *b,
     case SO_PAIRING:return onoff(s->standby_pairing);
     case SO_STATS:return onoff(s->stats_show);
     case SO_DISPLAY:snprintf(b,n,"%d x %d",s->fw,s->fh);return b;
-    case SO_UI_RESOLUTION:{UiSize z=ui_size((unsigned)s->fw,(unsigned)s->fh,s->ui_resolution);snprintf(b,n,"%s %ux%u",s->ui_resolution?"1280w":"480p",z.w,z.h);return b;}
+    case SO_UI_RESOLUTION:{UiSize z=ui_size((unsigned)s->fw,(unsigned)s->fh,s->ui_resolution);snprintf(b,n,"%s %ux%u",s->ui_resolution?"1280w":"854w",z.w,z.h);return b;}
     case SO_SCALING:return (const char*[]){"Fit","Fill","Stretch"}[s->scale_mode];
     case SO_MIRROR:return s->mirror?"Mirror":"External priority";
     case SO_BRIGHTNESS:if(s->brightness<0)return "Unavailable";snprintf(b,n,"%d%%",s->brightness);return b;
@@ -1010,7 +1010,7 @@ static bool load_wallpaper(const char *name){
     }
     kvc_stop(&image);wallpaper_ready=true;return true;
 }
-static void state_init(State *s,bool live){memset(s,0,sizeof *s);s->live=live;s->page=live?SETUP:HOME;s->boot=-1;s->mode=1;s->clock_visible=true;s->clock_24=true;s->discovery_on=true;s->volume=75;s->wifi_bars=-1;s->battery=-1;s->battery_health=-1;s->standby_seconds=120;s->brightness=-1;strcpy(s->release_label,"0.7-beta5");s->settings_group=-1;s->rtc_sync=true;s->boot_animation=true;s->start_receiver=true;s->receiver_enabled=true;s->allow_sharing=true;s->standby_pairing=true;s->status_battery=true;s->status_network=true;s->status_audio=true;s->status_cast=true;s->wallpaper_brightness=30;s->about_return=SYSTEM_SETTINGS;s->cast_return=HOME;strcpy(s->region_code,"US");s->output_count=1;s->system_sounds=true;s->auto_time=true;s->auto_update=true;strcpy(s->receiver_name,"Casting OS");strcpy(s->wfd_status,"Enter to start Wi-Fi Direct discovery");update_clock(s);s->has_network=network_present();s->cores=(int)sysconf(_SC_NPROCESSORS_ONLN);FILE *f=fopen("/proc/meminfo","r");if(f){unsigned kb=0;if(fscanf(f,"MemTotal: %u kB",&kb)==1)s->ram_mib=kb/1024;fclose(f);}}
+static void state_init(State *s,bool live){memset(s,0,sizeof *s);s->live=live;s->page=live?SETUP:HOME;s->boot=-1;s->mode=1;s->clock_visible=true;s->clock_24=true;s->discovery_on=true;s->volume=75;s->wifi_bars=-1;s->battery=-1;s->battery_health=-1;s->standby_seconds=120;s->brightness=-1;strcpy(s->release_label,"0.7-beta6");s->settings_group=-1;s->rtc_sync=true;s->boot_animation=true;s->start_receiver=true;s->receiver_enabled=true;s->allow_sharing=true;s->standby_pairing=true;s->status_battery=true;s->status_network=true;s->status_audio=true;s->status_cast=true;s->wallpaper_brightness=30;s->about_return=SYSTEM_SETTINGS;s->cast_return=HOME;strcpy(s->region_code,"US");s->output_count=1;s->system_sounds=true;s->auto_time=true;s->auto_update=true;strcpy(s->receiver_name,"Casting OS");strcpy(s->wfd_status,"Enter to start Wi-Fi Direct discovery");update_clock(s);s->has_network=network_present();s->cores=(int)sysconf(_SC_NPROCESSORS_ONLN);FILE *f=fopen("/proc/meminfo","r");if(f){unsigned kb=0;if(fscanf(f,"MemTotal: %u kB",&kb)==1)s->ram_mib=kb/1024;fclose(f);}}
 static bool settings_key(State *s,unsigned key){
     bool enter=key==KEY_ENTER||key==KEY_KPENTER;
     int d=key==KEY_LEFT?-1:1;
@@ -1694,8 +1694,10 @@ static int test(void){
     memset(canvas,0,RASTER_BYTES);canvas[0]=255;
     if(sample_ui(0,0,W,H)!=255||sample_ui(1,0,W,H)!=0)return 12;
     UiSize a=ui_size(1280,1024,0),b=ui_size(3440,1440,0),c=ui_size(1920,1080,1),portrait=ui_size(1080,1920,1);
-    if(a.w!=600||a.h!=480||b.w!=1146||b.h!=480||c.w!=1280||c.h!=720||portrait.w!=576||portrait.h!=1024)return 117;
-    if(!ui_resize(a.w,a.h)||RASTER_BYTES!=288000||vw!=600||vh!=337)return 118;
+    if(a.w!=854||a.h!=683||b.w!=854||b.h!=357||c.w!=1280||c.h!=720||portrait.w!=576||portrait.h!=1024)return 117;
+    UiSize wide=ui_size(1920,1080,0),laptop=ui_size(1280,800,0),classic=ui_size(1024,768,0),small=ui_size(640,480,0),tall_ui=ui_size(1080,1920,0);
+    if(wide.w!=854||wide.h!=480||laptop.w!=854||laptop.h!=533||classic.w!=854||classic.h!=640||small.w!=640||small.h!=480||tall_ui.w!=576||tall_ui.h!=1024)return 122;
+    if(!ui_resize(a.w,a.h)||RASTER_BYTES!=583282||vw!=854||vh!=480)return 118;
     state_init(&s,false);s.page=HOME;strcpy(s.clock,"12:34");render(&s);
     unsigned lit=0;for(unsigned y=0;y<rh;y++)for(unsigned x=0;x<rw;x++)lit+=canvas[(size_t)y*rw+x]!=0;
     if(!lit||!ui_resize(W,H))return 119;
