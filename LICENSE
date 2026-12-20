@@ -1,0 +1,19 @@
+Casting OS — licensing notice
+
+Copyright (c) 2026 PepperMarioYT
+
+KVMCast is licensed under MIT. See LICENSES/MIT.txt for the full license.
+This applies to the independently authored KVMCast protocol documentation,
+src/kvmcast.c, src/kvmcast.h, src/media_share.c, src/media_share.h,
+src/media_wire.h, src/casting_media.c, src/casting_audio.c,
+scripts/kvmcast_*.py and macos/.
+
+The remaining independently authored Casting OS core is intended to be
+licensed under PolyForm Shield 1.0.0 with additional permission for
+noncommercial community forks. The exact core license and additional
+permission are pending final confirmation by the project owner. This
+notice is not a finalized grant of those permissions.
+
+Third-party code, fonts and documentation remain under their respective
+licenses. See THIRD_PARTY.md, third-party-notices/ and the GPL COPYING and
+license notices inside experimental-driver/ and its source archive.

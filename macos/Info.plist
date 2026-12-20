@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>KVMCastMac</string>
+<key>CFBundleIdentifier</key><string>org.castingos.kvmcast</string>
+<key>CFBundleName</key><string>KVMCast</string>
+<key>CFBundleDisplayName</key><string>KVMCast</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>0.5.1</string>
+<key>CFBundleVersion</key><string>5</string>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>NSLocalNetworkUsageDescription</key><string>Find and connect to your Casting OS receiver on your local network.</string>
+<key>NSAudioCaptureUsageDescription</key><string>Cast system audio when you choose to share it.</string>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>

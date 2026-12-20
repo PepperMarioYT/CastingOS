@@ -1,0 +1,93 @@
+#!/bin/sh
+# Opt-in switch for a single RTL8821AU USB adapter. Do not
+# change driver aliases, persistent settings, other adapters, or disk files.
+set -eu
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin LC_ALL=C
+umask 077
+mkdir -p /run/wfd
+status=/run/wfd/experimental.status
+log=/run/wfd/experimental.log
+: > "$log"
+say(){ printf '%s\n' "$*" > "$status"; printf '%s\n' "$*" >> "$log"; }
+fail(){ say "$*"; exit 1; }
+iface=${1:-}
+case "$iface" in ''|-*|.|..|*[!a-zA-Z0-9_.-]*) fail "Invalid Wi-Fi interface.";; esac
+[ "$#" = 1 ] && [ "${#iface}" -lt 16 ] || fail "Invalid Wi-Fi interface."
+mod="/lib/modules/$(uname -r)/extra/8821au.ko"
+[ -f /etc/casting-experimental-8821au ] && [ -s "$mod" ] ||
+    fail "Experimental driver is not included in this build. No changes made."
+dev="/sys/class/net/$iface/device"
+old=$(readlink -f "$dev/driver" 2>/dev/null || true)
+oldmod=$(readlink -f "$dev/driver/module" 2>/dev/null || true)
+[ "$oldmod" = /sys/module/rtw88_8821au ] || fail "Adapter is no longer using rtw88_8821au."
+case "$old" in /sys/bus/usb/drivers/*) ;; *) fail "Adapter is not a USB driver target.";; esac
+usb=$(basename "$(readlink -f "$dev")")
+case "$usb" in ''|*[!0-9.:-]*|.*|-*|*..*) fail "Invalid USB interface.";; esac
+target="/sys/bus/usb/devices/$usb"
+[ -d "$target" ] && [ "$(readlink -f "$target/driver")" = "$old" ] ||
+    fail "USB adapter changed. No changes made."
+# Preserve only the station connection managed by Casting OS.
+[ ! -d "/run/wifi/$iface/lock" ] || fail "Wait for the current Wi-Fi operation to finish."
+if [ -e "/run/wifi/$iface/control/$iface" ]; then
+    say "Temporarily pausing regular Wi-Fi..."
+    /bin/wifi suspend "$iface" || fail "Could not preserve regular Wi-Fi. No driver changes made."
+elif iw dev "$iface" link 2>/dev/null | grep -q '^Connected to' ||
+    ip -4 addr show dev "$iface" 2>/dev/null | grep -q 'inet '; then
+    fail "Disconnect the unmanaged Wi-Fi connection before switching."
+fi
+# Only an already packaged, validated module may be loaded. The build does
+# not add its device aliases to the automatic hotplug index.
+say "Loading experimental RTL8821AU driver..."
+loaded_before=0;[ ! -d /sys/module/8821au ] || loaded_before=1
+unload_new(){ if [ "$loaded_before" = 0 ]; then rmmod 8821au >>"$log" 2>&1 || true; fi; }
+modprobe 8821au >>"$log" 2>&1 || { unload_new; fail "Experimental driver failed to load. Original driver unchanged."; }
+new=
+for link in /sys/module/8821au/drivers/usb:*; do
+    [ -e "$link" ] || continue
+    candidate=$(readlink -f "$link")
+    case "$candidate" in /sys/bus/usb/drivers/*) new=$candidate; break;; esac
+done
+[ -n "$new" ] && [ -w "$new/bind" ] || { unload_new; fail "Experimental driver has no USB bind control. Original driver unchanged."; }
+# On any failure after unbind, rebind the original driver. This includes a
+# driver probe that succeeds but does not expose both required P2P modes.
+switched=0
+rollback(){
+    [ "$switched" = 1 ] || return 0
+    current=$(readlink -f "$target/driver" 2>/dev/null || true)
+    if [ "$current" = "$new" ]; then
+        printf '%s' "$usb" > "$new/unbind" 2>>"$log" || true
+    fi
+    current=$(readlink -f "$target/driver" 2>/dev/null || true)
+    if [ "$current" != "$old" ] && [ -d "$target" ]; then
+        printf '%s' "$usb" > "$old/bind" 2>>"$log" || true
+    fi
+    unload_new
+    if [ "$(readlink -f "$target/driver" 2>/dev/null || true)" = "$old" ]; then
+        say "Experimental driver failed. Original driver restored."
+    else
+        say "Experimental driver failed. Replug the adapter or reboot to restore it."
+    fi
+}
+trap rollback EXIT
+trap 'exit 1' INT TERM HUP
+switched=1
+printf '%s' "$usb" > "$old/unbind" 2>>"$log" || exit 1
+current=$(readlink -f "$target/driver" 2>/dev/null || true)
+if [ "$current" != "$new" ]; then
+    printf '%s' "$usb" > "$new/bind" 2>>"$log" || exit 1
+fi
+[ "$(readlink -f "$target/driver" 2>/dev/null || true)" = "$new" ] || exit 1
+i=0
+while [ "$i" -lt 8 ]; do
+    for net in "$target"/net/*; do
+        [ -d "$net" ] || continue
+        name=$(basename "$net")
+        if /bin/casting-wfd-radio --probe "$name"; then
+            switched=0
+            say "Experimental driver ready. Enter to start Wi-Fi Direct discovery."
+            exit 0
+        fi
+    done
+    i=$((i+1));sleep 1
+done
+exit 1

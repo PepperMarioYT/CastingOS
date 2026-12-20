@@ -1,0 +1,239 @@
+#!/bin/sh
+# Local station-mode Wi-Fi manager. Installed profiles are private on local storage.
+set -eu
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin LC_ALL=C
+usage() {
+    printf '%s\n' 'wifi list | wifi usb | wifi rescan' 'wifi scan INTERFACE' 'wifi connect INTERFACE "SSID" [psk|sae|transition|open]' 'wifi status INTERFACE | wifi logs INTERFACE | wifi disconnect INTERFACE'
+}
+case "${1:-list}" in
+    list) exec iw dev ;;
+    usb)
+        for d in /sys/bus/usb/devices/*; do
+            [ -f "$d/idVendor" ] && [ -f "$d/idProduct" ] || continue
+            product=
+            [ ! -f "$d/product" ] || product=$(cat "$d/product")
+            printf '%s:%s %s\n' "$(cat "$d/idVendor")" "$(cat "$d/idProduct")" "$product"
+        done
+        exit 0 ;;
+    rescan) /bin/wifi-rescan; exec iw dev ;;
+    resume-all)
+        for net in /sys/class/net/*; do
+            [ -d "$net/phy80211" ] || continue
+            /bin/wifi resume "${net##*/}" || true
+        done
+        exit 0 ;;
+    scan|networks|connect|connect-stdin|status|status-ui|logs|disconnect|restore|suspend|resume) cmd=$1 ;;
+    *) usage; exit 1 ;;
+esac
+iface=${2:-}
+case "$iface" in ''|-*|*[!a-zA-Z0-9_.-]*|.|..) echo 'Specify a Wi-Fi interface from wifi list.'; exit 1;; esac
+dir=/run/wifi/$iface
+umask 077
+mkdir -p "$dir"
+if [ "$cmd" = logs ]; then
+    printf '%s\n' '--- Driver ---'; tail -20 /run/wifi/drivers.log 2>/dev/null || true
+    printf '%s\n' '--- Supplicant ---'; tail -30 "$dir/supplicant.log" 2>/dev/null || true
+    printf '%s\n' '--- DHCP ---'; tail -20 "$dir/dhcp.log" 2>/dev/null || true; exit 0
+fi
+if [ ! -e "/sys/class/net/$iface/phy80211" ] && [ ! -d "/sys/class/net/$iface/wireless" ]; then
+    echo "No Wi-Fi interface named $iface. Plug in an adapter or run wifi rescan."; exit 1
+fi
+ctl() { wpa_cli -p "$dir/control" -i "$iface" "$@"; }
+has_ipv4() { ip -4 addr show dev "$iface" 2>/dev/null | grep -q 'inet '; }
+running() { ctl ping 2>/dev/null | grep -q '^PONG$'; }
+kill_pidfile() {
+    file=$1; expected=$2
+    if [ -f "$file" ]; then
+        pid=$(cat "$file")
+        case "$pid" in ''|*[!0-9]*) ;; *)
+            if [ -r "/proc/$pid/comm" ] && [ "$(cat "/proc/$pid/comm")" = "$expected" ]; then kill "$pid" 2>/dev/null || true; fi ;;
+        esac
+        rm -f "$file"
+    fi
+}
+stop_wifi() {
+    kill_pidfile "$dir/action.pid" wpa_cli
+    if running; then ctl terminate >/dev/null 2>&1 || true; fi
+    kill_pidfile "$dir/wpa.pid" wpa_supplicant
+    i=0
+    while running && [ "$i" -lt 5 ]; do i=$((i+1)); sleep 1; done
+    /bin/wifi-event "$iface" DISCONNECTED || true
+    rm -f "$dir/wpa.conf" "$dir/config.tmp"
+}
+resume_path(){
+    mac=$(cat "/sys/class/net/$iface/address") || return 1
+    case "$mac" in ??:??:??:??:??:??) ;;*) return 1;; esac
+    case "$mac" in *[!0-9a-f:]*) return 1;; esac
+    mkdir -p /run/wifi-suspended
+    printf '%s\n' "/run/wifi-suspended/$mac.conf"
+}
+profile_path(){
+    [ -e /run/casting-installed ] || return 1
+    mac=$(cat "/sys/class/net/$iface/address") || return 1
+    case "$mac" in ??:??:??:??:??:??) ;;*) return 1;;esac
+    case "$mac" in *[!0-9a-f:]*) return 1;;esac
+    printf '%s\n' "/run/casting-state/wifi/$mac.conf"
+}
+save_profile(){
+    profile=$(profile_path) || return 0
+    cp "$dir/wpa.conf" "$profile.tmp" && chmod 600 "$profile.tmp" && mv "$profile.tmp" "$profile" || true
+}
+config_header() { printf 'ctrl_interface=%s/control\nupdate_config=0\nap_scan=1\nsae_pwe=2\n' "$dir"; }
+radio_up() {
+    # The user explicitly requested Wi-Fi: lift only a WLAN software block.
+    for b in /sys/class/rfkill/*; do
+        [ -f "$b/type" ] && [ "$(cat "$b/type")" = wlan ] || continue
+        [ ! -w "$b/soft" ] || echo 0 >"$b/soft" 2>/dev/null || true
+    done
+    ip link set "$iface" up || { echo "Cannot enable $iface. Check hardware wireless switch and driver logs."; return 1; }
+}
+start_wifi() {
+    radio_up
+    [ -f "$dir/wpa.conf" ] || config_header >"$dir/wpa.conf"
+    rm -f "$dir/control/$iface"
+    # -f keeps logs after the daemon forks (0.3 lost these messages).
+    if ! wpa_supplicant -B -D nl80211,wext -i "$iface" -c "$dir/wpa.conf" -P "$dir/wpa.pid" -f "$dir/supplicant.log" >"$dir/start.log" 2>&1; then
+        echo "Wi-Fi service failed: wifi logs $iface"; return 1
+    fi
+    i=0
+    until running; do i=$((i+1)); [ "$i" -lt 6 ] || { echo 'Wi-Fi control socket unavailable'; return 1; }; sleep 1; done
+    wpa_cli -B -p "$dir/control" -i "$iface" -a /bin/wifi-event -P "$dir/action.pid" >"$dir/events.log" 2>&1 || true
+}
+lock() {
+    if ! mkdir "$dir/lock" 2>/dev/null; then echo 'Another Wi-Fi operation is in progress.'; exit 1; fi
+    trap 'rmdir "$dir/lock" 2>/dev/null || true; rm -f "$dir/config.tmp"' EXIT
+    trap 'exit 130' INT TERM
+}
+# Safe SSID serialization and password handling. No passwords are passed as process arguments.
+hex() { od -An -tx1 | tr -d ' \n'; }
+case "$cmd" in
+    suspend)
+        lock
+        snapshot=$(resume_path) || exit 1
+        if running; then
+            [ -s "$dir/wpa.conf" ] || { echo "Cannot preserve this Wi-Fi connection"; exit 1; }
+            cp "$dir/wpa.conf" "$snapshot.tmp"
+            chmod 600 "$snapshot.tmp"
+            mv "$snapshot.tmp" "$snapshot"
+            stop_wifi
+            running && exit 1
+            ip link set "$iface" down
+        elif has_ipv4; then
+            echo "Cannot suspend an unmanaged connection"; exit 1
+        fi
+        exit 0 ;;
+    resume)
+        snapshot=$(resume_path) || exit 0
+        [ -s "$snapshot" ] || exit 0
+        lock
+        stop_wifi
+        { config_header;sed -n '/^network={/,$p' "$snapshot"; } > "$dir/wpa.conf"
+        if start_wifi; then rm -f "$snapshot"; exit 0; fi
+        exit 1 ;;
+    restore)
+        profile=$(profile_path) || exit 0
+        [ -s "$profile" ] || exit 0
+        lock
+        stop_wifi
+        { config_header;sed -n '/^network={/,$p' "$profile"; } > "$dir/wpa.conf"
+        start_wifi
+        exit 0 ;;
+    scan|networks)
+        lock
+        if ! running; then start_wifi; fi
+        result=$(ctl scan 2>/dev/null || true)
+        case "$result" in OK*|FAIL-BUSY*) ;; *) echo 'Wi-Fi scan could not start. Run wifi logs for details.'; exit 1;; esac
+        # AP scans may take a few seconds, esp. dual-band adapters.
+        sleep 4
+        i=0
+        while [ "$i" -lt 5 ]; do
+            result=$(ctl scan_results 2>/dev/null || true)
+            if printf '%s\n' "$result" | grep -q '^[0-9a-fA-F][0-9a-fA-F]:'; then break; fi
+            i=$((i+1)); sleep 1
+        done
+        printf '%s\n' "$result" ;;
+    status)
+        iw dev "$iface" link || true; ctl status || true; ip addr show dev "$iface" ;;
+    status-ui)
+        if running; then ctl status 2>/dev/null || true; else echo 'wpa_state=DISCONNECTED'; fi
+        ip -4 addr show dev "$iface" | awk '/inet / {sub(/\/.*/,"",$2); print "ipv4="$2; exit}' ;;
+    disconnect)
+        lock; snapshot=$(resume_path || true); [ -z "$snapshot" ] || rm -f "$snapshot"; profile=$(profile_path || true); [ -z "$profile" ] || rm -f "$profile"; stop_wifi; ip link set "$iface" down ;;
+    connect|connect-stdin)
+        lock; ssid=${3:-}; security=${4:-psk}
+        [ -n "$ssid" ] && [ "${#ssid}" -le 32 ] || { echo 'SSID must be 1-32 bytes.'; exit 1; }
+        case "$security" in psk|sae|transition|open) ;; *) echo 'Unsupported security type.'; exit 1;; esac
+        pass=
+        if [ "$security" != open ]; then
+            if [ "$cmd" = connect ]; then
+                printf 'Wi-Fi password (hidden): '
+                trap 'stty echo; printf "\n"; exit 130' INT TERM
+                stty -echo
+                IFS= read -r pass || { stty echo; exit 1; }
+                stty echo
+                trap 'exit 130' INT TERM
+                printf '\n'
+            else IFS= read -r pass || { echo 'No password supplied.'; exit 1; }
+            fi
+            [ "${#pass}" -ge 8 ] && [ "${#pass}" -le 64 ] || { echo 'Password must contain 8-63 characters or a 64-digit WPA2 key.'; exit 1; }
+        fi
+        ssid_hex=$(printf '%s' "$ssid" | hex)
+        psk=
+        if [ "$security" = psk ] || [ "$security" = transition ]; then
+            if [ "${#pass}" = 64 ]; then
+                case "$pass" in *[!0-9a-fA-F]*) echo 'Invalid hexadecimal WPA2 key.'; exit 1;; esac
+                [ "$security" = psk ] || { echo 'WPA3 requires a passphrase.'; exit 1; }
+                psk=$pass
+            else
+                psk=$(printf '%s\n' "$pass" | wpa_passphrase "$ssid" 2>/dev/null | sed -n 's/^[[:space:]]*psk=\([0-9a-fA-F]*\)$/\1/p')
+                [ "${#psk}" -eq 64 ] || { echo 'Invalid password.'; exit 1; }
+            fi
+        fi
+        sae=
+        if [ "$security" = sae ] || [ "$security" = transition ]; then
+            [ "${#pass}" -le 63 ] || { echo 'WPA3 requires a passphrase.'; exit 1; }
+            # Encode SAE password as bytes, not shell or config syntax. RAM only.
+            sae=$(printf '%s' "$pass" | hex)
+        fi
+        unset pass
+        stop_wifi
+        {
+            config_header
+            printf 'network={\nssid=%s\nscan_ssid=1\n' "$ssid_hex"
+            case "$security" in
+                open) printf 'key_mgmt=NONE\n' ;;
+                psk) printf 'key_mgmt=WPA-PSK\npsk=%s\nieee80211w=1\n' "$psk" ;;
+                sae) printf 'key_mgmt=SAE\nsae_password=%s\nieee80211w=2\n' "$sae" ;;
+                transition) printf 'key_mgmt=WPA-PSK SAE\npsk=%s\nsae_password=%s\nieee80211w=1\n' "$psk" "$sae" ;;
+            esac
+            printf '}\n'
+        } >"$dir/wpa.conf"
+        unset psk sae
+        # Keep fresh logs for this attempt.
+        : >"$dir/supplicant.log"
+        start_wifi
+        printf '%s\n' 'Associating with Wi-Fi...'
+        i=0
+        while [ "$i" -lt 60 ]; do
+            if ctl status 2>/dev/null | grep -q '^wpa_state=COMPLETED$'; then
+                save_profile
+                snapshot=$(resume_path || true); [ -z "$snapshot" ] || rm -f "$snapshot"
+                printf '%s\n' 'Associated. Waiting for a network address...'
+                /bin/wifi-event "$iface" CONNECTED
+                j=0
+                while [ "$j" -lt 35 ]; do
+                    if has_ipv4; then ip -4 addr show dev "$iface" | awk '/inet / {sub(/\/.*/,"",$2); print "Connected: "$2; exit}'; exit 0; fi
+                    j=$((j+1)); sleep 1
+                done
+                echo 'Associated, but no DHCP address yet. Retrying in background.'
+                exit 2
+            fi
+            if grep -q 'WRONG_KEY\|pre-shared key may be incorrect' "$dir/supplicant.log" 2>/dev/null; then
+                echo 'Authentication failed. Check the Wi-Fi password.'
+                stop_wifi; exit 1
+            fi
+            i=$((i+1)); sleep 1
+        done
+        echo "Association timed out. Run wifi logs $iface for details."
+        stop_wifi; exit 1 ;;
+esac

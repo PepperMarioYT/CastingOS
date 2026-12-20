@@ -1,0 +1,30 @@
+USB vendor:product IDs advertised by the native rtw88_8821au module in the 0.3.1 kernel.
+The matching driver alias also requires a vendor-specific USB interface.
+Physical compatibility is not established by ID matching alone.
+
+0411:0242
+0411:029b
+04bb:0953
+056e:4007
+056e:400e
+056e:400f
+0846:9052
+0bda:0811
+0bda:0820
+0bda:0821
+0bda:0823
+0bda:8822
+0bda:a811
+0e66:0023
+2001:3314
+2001:3318
+2019:ab32
+20f4:804b
+2357:011e
+2357:011f
+2357:0120
+3823:6249
+7392:a811
+7392:a812
+7392:a813
+7392:b611

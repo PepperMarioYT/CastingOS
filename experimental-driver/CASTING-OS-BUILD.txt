@@ -1,0 +1,13 @@
+Casting OS 0.6.6.5 corresponding GPL source
+Upstream: https://github.com/morrownr/8821au-20210708
+Original commit: 1a819991f5b75e64dfcf922b96a6681f367cbba0
+Original ZIP SHA256: 1660a2b4a092ae301839f71b62a4c24a4ea50e46707e2a1f3fea5ea2f98827ac
+Target: Debian 7.3.4+deb13-amd64 (7.3.4-1~bpo13+1).
+Compiler: x86_64-linux-gnu-gcc-14; pahole 1.30, bc 1.07.1.
+Makefile default CONFIG_P2P=y and CONFIG_AP_MODE=y; no forced concurrency.
+The included change preserves kernel-assigned remain-on-channel and management
+TX cookies in Linux 7.3 instead of using the earlier pointer-return API.
+Build this modified tree with the matching installed headers:
+ make -j6 KSRC=/usr/src/linux-headers-7.3.4+deb13-amd64 KVER=7.3.4+deb13-amd64 ARCH=x86_64 CC=x86_64-linux-gnu-gcc-14
+ strip --strip-debug 8821au.ko
+The included patch documents all changes relative to the upstream source.

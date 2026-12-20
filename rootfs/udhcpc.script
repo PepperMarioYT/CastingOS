@@ -1,0 +1,30 @@
+#!/bin/sh
+case "$1" in
+    deconfig) ip route del default dev "$interface" 2>/dev/null; ip addr flush dev "$interface" ;;
+    bound|renew)
+        # udhcpc gives a dotted subnet mask. Convert it to CIDR.
+        prefix=0
+        oldifs="$IFS"; IFS=.; set -- ${subnet:-255.255.255.0}; IFS="$oldifs"
+        for byte in "$@"; do
+            case "$byte" in
+            255) n=8;;254) n=7;;252) n=6;;248) n=5;;240) n=4;;224) n=3;;192) n=2;;128) n=1;;0) n=0;;*) exit 1;;esac
+            prefix=$((prefix+n))
+        done
+        ip addr flush dev "$interface"
+        ip addr add "$ip/$prefix" dev "$interface"
+        # A default route and DNS permit optional automatic network time.
+        metric=$(cat "/sys/class/net/$interface/ifindex" 2>/dev/null)
+        ip route del default dev "$interface" 2>/dev/null || true
+        for gw in $router; do
+            case "$gw" in *[!0-9.]*|"") continue;; esac
+            ip route add default via "$gw" dev "$interface" metric "${metric:-100}" 2>/dev/null && break
+        done
+        if [ -n "$dns" ]; then
+            : > /etc/resolv.conf
+            for ns in $dns; do
+                case "$ns" in *[!0-9.]*|"") continue;; esac
+                printf 'nameserver %s\n' "$ns" >> /etc/resolv.conf
+            done
+        fi
+        ;;
+esac

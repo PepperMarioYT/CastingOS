@@ -1,0 +1,81 @@
+Package: dosfstools
+Version: 4.2-1.2
+SHA256: 628551496a02e80eee83054b9c696b06ba8177159bf0afe9a5b4ab2fb94b1b41
+
+Package: e2fsprogs
+Version: 1.47.2-3+b12
+Source: e2fsprogs (1.47.2-3)
+SHA256: e9e638eb3e22b5f14d01ce0b28aa512a5a22fcc0e70d1c733444579b67ea236b
+
+Package: fdisk
+Version: 2.41.5-0+deb13u1
+Source: util-linux
+SHA256: 7f37094ca3f63c3a07b4431532b0bcc4aa64291e75c48cabebf41bf42ad706b1
+
+Package: libblkid1
+Version: 2.41.5-0+deb13u1
+Source: util-linux
+SHA256: 81535f3c2c0efc732965907c8749103a0a26377c761622c9ce39b4c92dcde52f
+
+Package: libcom-err2
+Version: 1.47.2-3+b12
+Source: e2fsprogs (1.47.2-3)
+SHA256: bd43e020b8fed399db3eebf098111f10fba4c436fff99ccad72cc7e27c9764ec
+
+Package: libext2fs2t64
+Version: 1.47.2-3+b12
+Source: e2fsprogs (1.47.2-3)
+SHA256: 9f5783fa48239e42260d41846fbc6c8b19c233251063524456096195660eaa09
+
+Package: libfdisk1
+Version: 2.41.5-0+deb13u1
+Source: util-linux
+SHA256: 7f96d173cc01787201691f80ca9b335b8c7d6cdcc6fb81011302d4a005ff5089
+
+Package: libmount1
+Version: 2.41.5-0+deb13u1
+Source: util-linux
+SHA256: 6d00f45f2e80e078e906e3eedecd3ba6913e39fef49bff361ee583f17f00ec05
+
+Package: libncursesw6
+Version: 6.5+20250216-2
+Source: ncurses
+SHA256: 47baa2e11579583654583a066b69bd5a5d2f22423081f707ed6c0c3ba6d538b7
+
+Package: libpcre2-8-0
+Version: 10.46-1~deb13u3
+Source: pcre2
+SHA256: e226f661d918f04daf38cdbc4806b7ed7d6ef95c7eb0ade692fc350e31970040
+
+Package: libreadline8t64
+Version: 8.2-6
+Source: readline
+SHA256: eeadf2b5e755c9f183883feea2d9b5b28560284275d5f54d3e55d0923b1d0967
+
+Package: libselinux1
+Version: 3.8.1-1
+Source: libselinux
+SHA256: 68bb8d32bd8d6d7d2f5952a169db03d1484b46ae1e52abccdec42a19dccea5d5
+
+Package: libsmartcols1
+Version: 2.41.5-0+deb13u1
+Source: util-linux
+SHA256: d96bac9c8805685f2734885098a214b82950da6ebb182c27a6b7a124a0323392
+
+Package: libss2
+Version: 1.47.2-3+b12
+Source: e2fsprogs (1.47.2-3)
+SHA256: c5d38d71984c1bf774c1254238636e605fc4e0dc24d853f709921eb740327f4a
+
+Package: libtinfo6
+Version: 6.5+20250216-2
+Source: ncurses
+SHA256: 8b9f6a7983e9418564e48a627518de4c03917b56efe68d7f3e93bd8fffa1cc10
+
+Package: libuuid1
+Version: 2.41.5-0+deb13u1
+Source: util-linux
+SHA256: c1bf4c4c3ff48c57fabf93307dfb56996b60cfa33927afc4158b5db36fb2721e
+
+
+Unmodified Debian packages; matching source packages are available at https://snapshot.debian.org/ and https://deb.debian.org/debian/pool/main/.

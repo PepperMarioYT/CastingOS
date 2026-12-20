@@ -1,0 +1,24 @@
+#!/bin/sh
+# Installed boots only: mount the exact filesystem written by the installer.
+set -eu
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin LC_ALL=C
+uuid=
+for arg in $(cat /proc/cmdline); do case "$arg" in casting.state=*) uuid=${arg#casting.state=};; esac;done
+case "$uuid" in ????????-????-????-????-????????????) ;;*) exit 1;;esac
+case "$uuid" in *[!0-9a-f-]*) exit 1;;esac
+mkdir -p /run/casting-state
+i=0;while [ "$i" -lt 10 ]; do
+    dev=$(findfs "UUID=$uuid" 2>/dev/null || true)
+    if [ -b "$dev" ] && mount -t ext4 -o nosuid,nodev,noexec "$dev" /run/casting-state; then
+        if [ "$(cat /run/casting-state/casting-state.marker 2>/dev/null)" = "$uuid" ]; then
+            mkdir -p /run/casting-state/settings /run/casting-state/media /run/casting-state/wifi
+            mount -o bind /run/casting-state/media /run/media
+            touch /run/casting-installed
+            exit 0
+        fi
+        umount /run/casting-state
+        exit 1
+    fi
+    i=$((i+1));sleep 1
+done
+exit 1

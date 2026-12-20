@@ -1,0 +1,40 @@
+#!/bin/sh
+# wpa_cli calls this script on link state changes. No credentials in logs.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+iface=${1:-}; event=${2:-}
+case "$iface" in ''|*[!a-zA-Z0-9_.-]*|.|..) exit 1;; esac
+dir=/run/wifi/$iface
+umask 077
+mkdir -p "$dir"
+# Serialize DHCP state changes from the association worker and event monitor.
+n=0
+until mkdir "$dir/dhcp.lock" 2>/dev/null; do
+    n=$((n+1)); [ "$n" -lt 4 ] || exit 1
+    sleep 1
+done
+trap 'rmdir "$dir/dhcp.lock" 2>/dev/null || true' EXIT
+stop_dhcp() {
+    if [ -f "$dir/dhcp.pid" ]; then
+        pid=$(cat "$dir/dhcp.pid")
+        case "$pid" in ''|*[!0-9]*) ;; *)
+            if [ -r "/proc/$pid/comm" ] && [ "$(cat "/proc/$pid/comm")" = udhcpc ]; then
+                kill "$pid" 2>/dev/null || true
+            fi ;;
+        esac
+        rm -f "$dir/dhcp.pid"
+    fi
+}
+case "$event" in
+    CONNECTED)
+        [ -d "/sys/class/net/$iface" ] || exit 1
+        if [ -f "$dir/dhcp.pid" ]; then
+            pid=$(cat "$dir/dhcp.pid")
+            if [ -r "/proc/$pid/comm" ] && [ "$(cat "/proc/$pid/comm")" = udhcpc ]; then exit 0; fi
+        fi
+        udhcpc -f -A 5 -t 4 -T 3 -i "$iface" -s /etc/udhcpc.script >"$dir/dhcp.log" 2>&1 </dev/null &
+        echo "$!" >"$dir/dhcp.pid"
+        ;;
+    DISCONNECTED)
+        stop_dhcp
+        ip addr flush dev "$iface" 2>/dev/null || true ;;
+esac

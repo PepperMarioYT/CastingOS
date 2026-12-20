@@ -1,0 +1,17 @@
+#!/bin/sh
+# Only load matching packaged USB, SDIO and PCI-network modules.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+alias=${MODALIAS:-}
+case "$alias" in
+    usb:*|sdio:*|hdaudio:*|pci:*bc02*|pci:*bc04*) ;;
+    *) exit 0 ;;
+esac
+case "$alias" in *[!a-zA-Z0-9_:\.\*-]*) exit 0;; esac
+mkdir -p /run/wifi
+# The user's TP-Link 2357:0120 is a known native RTL8821AU match.
+# Explicitly resolve this alias even when a minimal modprobe alias index fails.
+case "$alias" in
+    usb:v2357p0120*icFFiscFFipFF*) modprobe rtw88_8821au >>/run/wifi/drivers.log 2>&1 || true ;;
+    *) modprobe "$alias" >/dev/null 2>&1 || true ;;
+esac
+printf '%s\n' "$alias" >>/run/wifi/drivers.log

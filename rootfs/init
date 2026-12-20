@@ -1,0 +1,83 @@
+#!/bin/sh
+# Casting OS: live boots leave internal drives untouched; installed boots mount only their own state.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts
+mount -t devpts -o mode=620,ptmxmode=666 devpts /dev/pts
+[ -c /dev/ptmx ] || ln -s pts/ptmx /dev/ptmx
+mount -t tmpfs tmpfs /run
+chmod 1777 /tmp
+printf '\033[?25l' > /dev/console
+/bin/casting-ui --splash 10 2>/dev/null || true
+if [ -c /dev/ttyS0 ]; then echo 'Casting OS: initializing' > /dev/ttyS0; fi
+# Get keyboard support and generic USB controllers first.
+for m in evdev uinput usbhid hid_generic xhci_pci ehci_pci ohci_pci uhci_hcd; do modprobe "$m" 2>/dev/null || true; done
+safe=0
+grep -qw casting.safe=1 /proc/cmdline && safe=1
+if [ "$safe" = 0 ]; then
+    for d in /sys/bus/pci/devices/*; do
+        [ -f "$d/class" ] || continue
+        c=$(cat "$d/class")
+        case "$c" in
+            0x03*) v=$(cat "$d/vendor")
+                case "$v" in
+                    0x8086) modprobe i915 2>/dev/null || true ;;
+                    0x15ad) [ -c /dev/fb0 ] || modprobe vmwgfx 2>/dev/null || true ;;
+                    0x1234) modprobe bochs 2>/dev/null || true ;;
+                    0x1af4) modprobe virtio_pci 2>/dev/null || true; modprobe virtio_gpu 2>/dev/null || true ;;
+                esac ;;
+        esac
+    done
+fi
+# Monitor kernel hotplug events and resolve matching packaged driver aliases.
+/bin/casting-ui --splash 35 2>/dev/null || true
+mkdir -p /run/wifi /run/media /run/wfd
+chmod 700 /run/wfd
+echo "Miracast radio not started" > /run/wfd/radio.log
+echo "Miracast idle" > /run/wfd/status
+# mac80211 requests ciphers dynamically when setting Wi-Fi keys.
+for m in ccm cmac gcm; do modprobe "$m" 2>/dev/null || true; done
+mdev -df >/run/wifi/mdev.log 2>&1 &
+/bin/wifi-rescan
+# HDA codec drivers may appear after the PCI controller probes.
+for m in snd_hda_intel snd_hda_codec_generic; do modprobe "$m" 2>/dev/null || true; done
+/bin/wifi-rescan
+# Fallback for commonly tested PCI drivers if alias resolution is unavailable.
+detected=0
+for n in /sys/class/net/*; do [ "${n##*/}" = lo ] || detected=1; done
+if [ "$detected" = 0 ]; then
+    for m in e1000 e1000e r8169 tg3 virtio_pci virtio_net 8139too atl1c alx vmxnet3 pcnet32 sky2 forcedeth b44 via_rhine r8152 asix ax88179_178a cdc_ether cdc_ncm; do modprobe "$m" 2>/dev/null || true; done
+fi
+/bin/casting-ui --splash 65 2>/dev/null || true
+mdev -s
+# Discover standard internal/optical storage and optional consumer infrared.
+for m in ahci ata_piix pata_acpi pata_amd pata_via virtio_pci virtio_blk nvme sr_mod sd_mod usb_storage uas isofs nls_cp437 nls_iso8859_1 nls_ascii nls_utf8 vfat ext4 rc_core ir_rc6_decoder ir_nec_decoder ir_rc5_decoder ene_ir ite_cir nuvoton_cir mceusb; do modprobe "$m" 2>/dev/null || true; done
+mdev -s
+if grep -qw casting.installed=1 /proc/cmdline; then
+    /bin/casting-state || echo "Casting OS: installed storage unavailable" >/dev/console
+fi
+ip link set lo up
+for n in /sys/class/net/*; do
+    dev=${n##*/}
+    [ "$dev" = lo ] && continue
+    if [ -d "$n/wireless" ] || [ -e "$n/phy80211" ]; then
+        if [ -e /run/casting-installed ]; then /bin/wifi restore "$dev" >>/run/wifi/restore.log 2>&1 & fi
+        continue
+    fi
+    ip link set "$dev" up 2>/dev/null || continue
+    udhcpc -f -A 5 -t 4 -T 2 -i "$dev" -s /etc/udhcpc.script >/run/dhcp-"$dev".log 2>&1 &
+done
+# Start the local VT2 shell without activating it. SSH starts only from Debug Mode.
+openvt -c 2 /bin/terminal </dev/tty1 >/dev/tty1 2>/dev/tty1 || true
+# The serial port is for development diagnostics; UI remains fullscreen.
+if [ -c /dev/ttyS0 ]; then exec 2>/dev/ttyS0; fi
+mode=--live
+grep -qw casting.installed=1 /proc/cmdline && mode=--installed
+/bin/casting-ui --splash 80 2>/dev/null || true
+/bin/casting-ui "$mode"
+printf '\033[?25h' >/dev/console
+echo "Casting OS: UI exited. This is the recovery console." >/dev/console
+# Local console only; no login service or network shell.
+while true; do /bin/sh </dev/console >/dev/console 2>&1; sleep 1; done

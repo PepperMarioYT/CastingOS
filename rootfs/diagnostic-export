@@ -1,0 +1,18 @@
+#!/bin/sh
+# No passwords, SSH tokens, private keys, or raw station configuration included.
+printf 'Casting OS 0.6.6.3 diagnostics\n'
+uname -a
+printf '\n--- Memory ---\n'
+free
+printf '\n--- Interfaces ---\n'
+iw dev
+ip addr
+printf '\n--- Driver ---\n'
+tail -n 40 /run/wifi/drivers.log 2>/dev/null
+printf '\n--- Wi-Fi Display ---\n'
+cat /run/wfd/status /run/wfd/radio.log /run/wfd/experimental.status 2>/dev/null
+tail -n 40 /run/wfd/supplicant.log 2>/dev/null
+printf '\n--- Audio ---\n'
+cat /run/casting-audio.status 2>/dev/null
+printf '\n--- Kernel ---\n'
+dmesg | tail -n 80

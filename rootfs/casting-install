@@ -1,0 +1,131 @@
+#!/bin/sh
+# Whole-drive installer, local UI only. Never called automatically.
+set -eu
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin LC_ALL=C
+umask 077
+base=/run/casting-install
+mkdir -p "$base/source" "$base/boot" "$base/data" "$base/grub"
+status="$base/status"
+say(){ printf '%s\n' "$*" > "$status"; }
+fail(){ say "$*"; exit 1; }
+cleanup(){
+    umount "$base/data" 2>/dev/null || true
+    umount "$base/boot" 2>/dev/null || true
+    umount "$base/source" 2>/dev/null || true
+    rmdir "$base/lock" 2>/dev/null || true
+}
+mkdir "$base/lock" 2>/dev/null || exit 1
+trap cleanup EXIT
+trap 'fail "Installation interrupted. Restart with installation media."' INT TERM HUP
+[ ! -e /run/casting-installed ] || fail "Casting OS is already installed."
+# Resolve from live ISO only, never from a mounted writable system.
+source_disk=
+parent_disk(){
+    p=$(readlink -f "/sys/class/block/$1")
+    if [ -f "$p/partition" ]; then basename "$(dirname "$p")"; else basename "$p"; fi
+}
+for p in /sys/class/block/*; do
+    n=${p##*/}
+    [ -b "/dev/$n" ] || continue
+    case "$n" in sd*|sr*|vd*|hd*|nvme*|mmcblk*) ;; *) continue;; esac
+    if mount -t iso9660 -o ro,nodev,nosuid,noexec "/dev/$n" "$base/source" 2>/dev/null; then
+        if [ -f "$base/source/casting-os.marker" ] && [ -s "$base/source/boot/install-payload.sha256" ]; then
+            source_disk=$(parent_disk "$n");break
+        fi
+        umount "$base/source" || fail "Unable to release installation media."
+    fi
+done
+[ -n "$source_disk" ] || fail "Installation media not found. Keep the boot USB or CD inserted."
+# Identify every mounted disk by major/minor; never select boot media, USB,
+# mounted/swap/readonly devices or devices with active holders.
+eligible(){
+    d=$1;p="/sys/block/$d"
+    case "$d" in sd[a-z]|sd[a-z][a-z]|vd[a-z]|hd[a-z]|nvme[0-9]n[0-9]) ;; *) return 1;; esac
+    [ "$d" != "$source_disk" ] && [ -b "/dev/$d" ] && [ -f "$p/size" ] || return 1
+    [ "$(cat "$p/removable")" = 0 ] && [ "$(cat "$p/ro")" = 0 ] || return 1
+    case "$(readlink -f "$p")" in */usb[0-9]*/*) return 1;; esac
+    [ "$(cat "$p/queue/logical_block_size")" = 512 ] || return 1
+    sectors=$(cat "$p/size")
+    [ "$sectors" -ge 4194304 ] && [ "$sectors" -lt 4294967296 ] || return 1
+    for part in "$p" "$p"/*; do
+        [ -f "$part/dev" ] || continue
+        mm=$(cat "$part/dev")
+        if awk -v mm="$mm" '$3==mm{found=1} END{exit !found}' /proc/self/mountinfo; then return 1; fi
+        dev=${part##*/}
+        if grep -q "^/dev/$dev[[:space:]]" /proc/swaps; then return 1; fi
+        for hold in "$part"/holders/*; do [ ! -e "$hold" ] || return 1; done
+    done
+}
+identity(){
+    p="/sys/block/$1"
+    { cat "$p/dev" "$p/size" "$p/diskseq" 2>/dev/null || true
+      readlink -f "$p"; cat "$p/device/serial" 2>/dev/null || true
+    } | sha256sum | cut -d' ' -f1
+}
+case "${1:-}" in
+list)
+    : > "$base/disks"
+    for dir in /sys/block/*; do
+        disk=${dir##*/}
+        eligible "$disk" || continue
+        mb=$(( $(cat "$dir/size") / 2048 ))
+        model=$(cat "$dir/device/model" 2>/dev/null || cat "$dir/device/name" 2>/dev/null || printf 'Internal drive')
+        model=$(printf '%s' "$model" | tr -cd 'a-zA-Z0-9 ._()-' | cut -c1-42)
+        [ -n "$model" ] || model="Internal drive"
+        printf '%s|%s|%s|%s\n' "$disk" "$mb" "$model" "$(identity "$disk")" >> "$base/disks"
+    done
+    say "Choose the drive to install on."
+    ;;
+install)
+    [ "$#" = 4 ] && [ "$4" = ERASE_SELECTED_DRIVE ] || fail "Installation not confirmed."
+    disk=$2;token=$3
+    eligible "$disk" || fail "This drive cannot be used safely."
+    [ "$(identity "$disk")" = "$token" ] || fail "Drive changed. Select it again."
+    say "Checking installation files..."
+    (cd "$base/source" && sha256sum -c boot/install-payload.sha256) > "$base/check.log" 2>&1 ||
+        fail "Installation files are damaged. No drives changed."
+    # Revalidate right before writing. This release supports only whole-drive
+    # installation on fixed internal 512-byte-sector disks up to 2 TB.
+    eligible "$disk" && [ "$(identity "$disk")" = "$token" ] || fail "The selected drive changed."
+    dev="/dev/$disk"
+    say "Preparing the selected drive..."
+    printf 'label: dos\nunit: sectors\n\nstart=2048,size=786432,type=ef,bootable\nstart=788480,type=83\n' |
+        /sbin/sfdisk --wipe always --wipe-partitions always "$dev" > "$base/install.log" 2>&1 ||
+        fail "Could not prepare the drive. The drive may need reinstalling."
+    blockdev --rereadpt "$dev" >> "$base/install.log" 2>&1 || true
+    case "$disk" in nvme*) p1="${dev}p1";p2="${dev}p2";;*) p1="${dev}1";p2="${dev}2";;esac
+    i=0;while [ ! -b "$p1" ] || [ ! -b "$p2" ]; do
+        i=$((i+1));[ "$i" -lt 15 ] || fail "Drive partitions were not detected."
+        mdev -s; sleep 1
+    done
+    uuid=$(cat /proc/sys/kernel/random/uuid)
+    say "Preparing storage..."
+    /sbin/mkfs.fat -F 32 -n CASTINGBOOT "$p1" >> "$base/install.log" 2>&1 || fail "Could not prepare boot storage."
+    /sbin/mke2fs -q -F -t ext4 -L CASTING_STATE -U "$uuid" "$p2" >> "$base/install.log" 2>&1 || fail "Could not prepare media storage."
+    mount -t vfat -o nosuid,nodev,iocharset=utf8,codepage=437 "$p1" "$base/boot" || fail "Could not open boot storage."
+    mount -t ext4 -o nosuid,nodev,noexec "$p2" "$base/data" || fail "Could not open media storage."
+    mkdir -p "$base/boot/boot/grub" "$base/boot/EFI/BOOT" "$base/data/media" "$base/data/settings" "$base/data/wifi"
+    chmod 700 "$base/data/settings" "$base/data/wifi"
+    printf '%s\n' "$uuid" > "$base/data/casting-state.marker"
+    say "Copying Casting OS..."
+    cp "$base/source/boot/vmlinuz" "$base/source/boot/initramfs.cpio.gz" "$base/boot/boot/" ||
+        fail "Could not copy system files."
+    cp "$base/source/boot/grub/ascii.pf2" "$base/source/boot/grub/splash.png" "$base/boot/boot/grub/" ||
+        fail "Could not copy boot artwork."
+    cp "$base/source/boot/install-grub/BOOTX64.EFI" "$base/boot/EFI/BOOT/BOOTX64.EFI" ||
+        fail "Could not copy UEFI startup files."
+    printf 'Casting OS installed\n' > "$base/boot/casting-installed.marker"
+    sed "s/@STATE_UUID@/$uuid/g" "$base/source/boot/install-grub/installed.cfg" > "$base/boot/boot/grub/grub.cfg"
+    say "Configuring startup..."
+    cp "$base/source/boot/install-grub/boot.img" "$base/source/boot/install-grub/core.img" "$base/boot/boot/grub/" ||
+        fail "Missing BIOS startup files."
+    printf '(hd0) %s\n' "$dev" > "$base/boot/boot/grub/device.map"
+    /sbin/grub-bios-setup --directory="$base/boot/boot/grub" --device-map="$base/boot/boot/grub/device.map" "$dev" >> "$base/install.log" 2>&1 ||
+        fail "Could not configure BIOS startup. See installation diagnostics."
+    sync
+    umount "$base/data" || fail "Could not finish media storage."
+    umount "$base/boot" || fail "Could not finish boot storage."
+    say "Installation complete. Remove installation media, then restart."
+    ;;
+*) fail "Unknown installation operation.";;
+esac

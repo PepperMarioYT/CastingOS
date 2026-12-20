@@ -1,0 +1,5 @@
+#!/bin/sh
+# OpenSSH executes this only after authentication, as uid 1500.
+[ -n "$SSH_TTY" ] || exit 1
+[ -z "$SSH_ORIGINAL_COMMAND" ] || exit 1
+exec /bin/debug-command --client

@@ -1,0 +1,35 @@
+Casting OS 0.6 Wi-Fi Display runtime (Debian 13 x86-64)
+
+Plugins: coreelements, app, rtp, rtpmanager, mpegtsdemux, videoparsersbad, openh264, videoconvertscale, dvdlpcmdec, audioparsers, faad, audioconvert, audioresample, typefindfunctions
+
+libatomic.so.1: libatomic.so.1.2.0
+libblkid.so.1: libblkid.so.1.1.0
+libc.so.6: libc.so.6
+libfaad.so.2: libfaad.so.2.11.2
+libffi.so.8: libffi.so.8.1.4
+libgcc_s.so.1: libgcc_s.so.1
+libgio-2.0.so.0: libgio-2.0.so.0.8400.4
+libglib-2.0.so.0: libglib-2.0.so.0.8400.4
+libgmodule-2.0.so.0: libgmodule-2.0.so.0.8400.4
+libgobject-2.0.so.0: libgobject-2.0.so.0.8400.4
+libgstapp-1.0.so.0: libgstapp-1.0.so.0.2602.0
+libgstaudio-1.0.so.0: libgstaudio-1.0.so.0.2602.0
+libgstbase-1.0.so.0: libgstbase-1.0.so.0.2602.0
+libgstcodecparsers-1.0.so.0: libgstcodecparsers-1.0.so.0.2602.0
+libgstmpegts-1.0.so.0: libgstmpegts-1.0.so.0.2602.0
+libgstnet-1.0.so.0: libgstnet-1.0.so.0.2602.0
+libgstpbutils-1.0.so.0: libgstpbutils-1.0.so.0.2602.0
+libgstreamer-1.0.so.0: libgstreamer-1.0.so.0.2602.0
+libgstrtp-1.0.so.0: libgstrtp-1.0.so.0.2602.0
+libgsttag-1.0.so.0: libgsttag-1.0.so.0.2602.0
+libgstvideo-1.0.so.0: libgstvideo-1.0.so.0.2602.0
+libm.so.6: libm.so.6
+libmount.so.1: libmount.so.1.1.0
+libopenh264.so.8: libopenh264.so.2.6.0
+liborc-0.4.so.0: liborc-0.4.so.0.41.0
+libpcre2-8.so.0: libpcre2-8.so.0.14.0
+libselinux.so.1: libselinux.so.1
+libstdc++.so.6: libstdc++.so.6.0.33
+libz.so.1: libz.so.1.3.1
+
+Package notices included in third-party-notices and /usr/share/doc.

@@ -1,0 +1,11 @@
+#!/bin/sh
+# Local development terminal; no network login service.
+export HOME=/root TERM=linux PS1='casting-os:# '
+cd /root
+while true; do
+    printf '\033[?25h\033[2J\033[H'
+    printf 'Casting OS 0.6.6.5 - Local Debug Mode\nCtrl+Alt+F1 or exit: return to Casting OS\nLive root shell. Changes in RAM disappear on reboot.\n\n'
+    /bin/sh -i
+    /bin/chvt 1
+    sleep 1
+done

@@ -1,0 +1,8 @@
+Package: linux-base-7.3.4+deb13-amd64
+Version: 7.3.4-1~bpo13+1
+Package: linux-binary-7.3.4+deb13-amd64
+Version: 7.3.4-1~bpo13+1
+Package: linux-image-7.3.4+deb13-amd64
+Version: 7.3.4-1~bpo13+1
+Package: linux-modules-7.3.4+deb13-amd64
+Version: 7.3.4-1~bpo13+1

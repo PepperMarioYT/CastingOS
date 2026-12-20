@@ -1,0 +1,17 @@
+#!/bin/sh
+# Only configure the negotiated P2P group. Never touch default routes or DNS.
+case "${interface:-}" in ''|*[!a-zA-Z0-9_.-]*|.|..) exit 1;; esac
+[ "$interface" = "${WFD_GROUP:-}" ] || exit 1
+case "$1" in
+  bound|renew)
+    case "${ip:-}" in ''|*[!0-9.]*) exit 1;; esac
+    case "${subnet:-}" in 255.255.255.0) prefix=24;; 255.255.0.0) prefix=16;; 255.255.255.128) prefix=25;; 255.255.255.252) prefix=30;; *) exit 1;; esac
+    ip addr flush dev "$interface" scope global
+    ip addr add "$ip/$prefix" dev "$interface" || exit 1
+    set -- ${router:-${serverid:-}}
+    source=${1:-}
+    case "$source" in ''|*[!0-9.]*) exit 1;; esac
+    printf '%s %s\n' "$ip" "$source" > /run/wfd/addr
+    ;;
+  deconfig) ip addr flush dev "$interface" scope global 2>/dev/null || true;;
+esac
