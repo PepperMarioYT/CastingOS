@@ -58,12 +58,12 @@ static void apply_timezone(State *s){
     setenv("TZ",s->tz_name,1);tzset();
 }
 static void preference_text(const State *s,char *b,size_t n){
-    snprintf(b,n,"version=1\nsetup=%d\nlang=%d\nregion=%s\nzone=%s\nname=%s\nmode=%d\nvolume=%d\nmuted=%d\nclock=%d\nclock24=%d\nscale=%d\nmirror=%d\nsound=%d\nreduced=%d\nauto_time=%d\nauto_update=%d\naudio=%d\nperformance=%d\nstandby=%d\nstyle=%d\nwallpaper=%s\naudio_id=%s\nrtc_sync=%d\nboot_animation=%d\nstart_receiver=%d\nstartup_page=%d\nstartup_mode=%d\nlauncher_motion=%d\nwallpaper_brightness=%d\nstatus_battery=%d\nstatus_network=%d\nstatus_audio=%d\nstatus_cast=%d\nallow_sharing=%d\nstandby_pairing=%d\ndiscovery=%d\nstats=%d\nui_resolution=%d\nwall_library=%d\n",
-        s->setup_done,s->language,s->region_code,s->tz_name,s->receiver_name,s->mode,s->volume,s->muted,s->clock_visible,s->clock_24,s->scale_mode,s->mirror,s->system_sounds,s->reduced_motion,s->auto_time,s->auto_update,s->audio_output,s->performance,s->standby_seconds,s->standby_style,s->wallpaper_name,s->audio_id,s->rtc_sync,s->boot_animation,s->start_receiver,s->startup_page,s->startup_mode,s->launcher_motion,s->wallpaper_brightness,s->status_battery,s->status_network,s->status_audio,s->status_cast,s->allow_sharing,s->standby_pairing,s->discovery_on,s->stats_show,s->ui_resolution,s->wall_library);
+    snprintf(b,n,"version=1\nsetup=%d\nlang=%d\nregion=%s\nzone=%s\nname=%s\nmode=%d\nvolume=%d\nmuted=%d\nclock=%d\nclock24=%d\nscale=%d\nmirror=%d\nsound=%d\nreduced=%d\nauto_time=%d\nauto_update=%d\naudio=%d\nperformance=%d\nstandby=%d\nstyle=%d\nwallpaper=%s\naudio_id=%s\nrtc_sync=%d\nboot_animation=%d\nstart_receiver=%d\nstartup_page=%d\nstartup_mode=%d\nlauncher_motion=%d\nwallpaper_brightness=%d\nstatus_battery=%d\nstatus_network=%d\nstatus_audio=%d\nstatus_cast=%d\nallow_sharing=%d\nstandby_pairing=%d\ndiscovery=%d\nstats=%d\nui_resolution=%d\nwall_library=%d\nwall_mono=%d\nwall_slide=%d\nwall_interval=%d\nwall_shuffle=%d\nambient_date=%d\nambient_details=%d\nambient_title=%d\nambient_opacity=%d\n",
+        s->setup_done,s->language,s->region_code,s->tz_name,s->receiver_name,s->mode,s->volume,s->muted,s->clock_visible,s->clock_24,s->scale_mode,s->mirror,s->system_sounds,s->reduced_motion,s->auto_time,s->auto_update,s->audio_output,s->performance,s->standby_seconds,s->standby_style,s->wallpaper_name,s->audio_id,s->rtc_sync,s->boot_animation,s->start_receiver,s->startup_page,s->startup_mode,s->launcher_motion,s->wallpaper_brightness,s->status_battery,s->status_network,s->status_audio,s->status_cast,s->allow_sharing,s->standby_pairing,s->discovery_on,s->stats_show,s->ui_resolution,s->wall_library,s->wall_mono,s->wall_slideshow,s->wall_interval,s->wall_shuffle,s->ambient_date,s->ambient_details,s->ambient_title,s->ambient_opacity);
 }
 static bool settings_store(const State *s){
     if(s->live||!s->state_available)return false;
-    char b[1024];preference_text(s,b,sizeof b);
+    char b[1536];preference_text(s,b,sizeof b);
     int fd=open(PREF_FILE ".tmp",O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW|O_CLOEXEC,0600);if(fd<0)return false;
     size_t n=strlen(b);bool ok=write(fd,b,n)==(ssize_t)n&&fsync(fd)==0;
     if(close(fd)!=0)ok=false;
@@ -85,6 +85,8 @@ static void settings_parse(State *s,FILE *f){
         else INT("standby",standby_seconds,0,3600);else INT("style",standby_style,0,STANDBY_STYLE_COUNT-1);
         else INT("rtc_sync",rtc_sync,0,1);else INT("boot_animation",boot_animation,0,1);else INT("start_receiver",start_receiver,0,1);
         else INT("startup_page",startup_page,0,START_PAGE_COUNT-1);else INT("startup_mode",startup_mode,0,START_MODE_COUNT-1);else INT("launcher_motion",launcher_motion,0,MOTION_COUNT-1);
+        else INT("wall_mono",wall_mono,0,1);else INT("wall_slide",wall_slideshow,0,SLIDESHOW_COUNT-1);else INT("wall_interval",wall_interval,0,SLIDE_INTERVAL_COUNT-1);
+        else INT("wall_shuffle",wall_shuffle,0,1);else INT("ambient_date",ambient_date,0,1);else INT("ambient_details",ambient_details,0,1);else INT("ambient_title",ambient_title,0,1);else INT("ambient_opacity",ambient_opacity,30,90);
         else INT("wall_library",wall_library,0,1);else INT("wallpaper_brightness",wallpaper_brightness,0,100);else INT("status_battery",status_battery,0,1);else INT("status_network",status_network,0,1);
         else INT("status_audio",status_audio,0,1);else INT("status_cast",status_cast,0,1);else INT("allow_sharing",allow_sharing,0,1);
         else INT("ui_resolution",ui_resolution,0,1);else INT("standby_pairing",standby_pairing,0,1);else INT("discovery",discovery_on,0,1);else INT("stats",stats_show,0,1);

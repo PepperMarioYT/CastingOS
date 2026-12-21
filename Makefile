@@ -74,3 +74,7 @@ build/tests/casting-files: src/casting_files.c src/wfd_shared.h
 .PHONY: test-files
 test-files: build/tests/casting-photo build/tests/casting-files build/tests/casting-audio
 	python3 tests/test_files.py
+
+.PHONY: test-wallpapers
+test-wallpapers: build/tests/casting-photo
+	python3 tests/test_wallpapers.py

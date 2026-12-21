@@ -13,7 +13,9 @@ dimensions() {
     printf '%s %s\n' "$w" "$h"
 }
 if [ "${1:-}" = --dimensions ]; then dimensions "$2" "$3"; exit; fi
-[ "$#" -eq 2 ] || exit 1
+[ "$#" -eq 2 ] || [ "$#" -eq 3 ] || exit 1
+pack=${3:-all}
+case "$pack" in all|Nature|Space|Art) ;; *) exit 1;; esac
 status=/run/casting-wallpapers.status
 report() { printf '%s\n' "$*" > "$status.tmp"; mv "$status.tmp" "$status"; }
 if ! size=$(dimensions "$1" "$2"); then report "Display shape is not supported by the wallpaper library."; exit 1; fi
@@ -28,24 +30,36 @@ tmp="$dest/.download-$$"
 mkdir "$tmp"
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
+manifest=/etc/casting-wallpapers
+total=$(awk -F'|' -v pack="$pack" '$1==pack || pack=="all"{n++} END{print n+0}' "$manifest")
+[ "$total" -gt 0 ] || { report "No pictures in this library."; exit 1; }
 count=0 success=0
+legacy_size=$(cat "$dest/size" 2>/dev/null || true)
 while IFS='|' read -r group name url credit source; do
     case "$group" in Nature|Space|Art) ;; *) exit 1;; esac
+    case "$name" in ""|*[!a-zA-Z0-9\ -]*) exit 1;; esac
     case "$url" in https://upload.wikimedia.org/wikipedia/commons/*) ;; *) exit 1;; esac
+    [ "$pack" = all ] || [ "$pack" = "$group" ] || continue
     count=$((count+1))
-    report "Downloading $group ($count of 6)..."
+    base="$dest/$group - $name"
+    if [ -s "$base.jpg" ] && [ -s "$base.credit" ] && { [ "$(cat "$base.size" 2>/dev/null || true)" = "$size" ] || { [ ! -f "$base.size" ] && [ "$legacy_size" = "$size" ]; }; }; then
+        printf '%s\n' "$size" > "$tmp/size"; mv "$tmp/size" "$base.size"
+        success=$((success+1)); report "Already saved $group ($count of $total)..."; continue
+    fi
+    report "Downloading $group ($count of $total)..."
     if curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-redirs 3 --connect-timeout 10 --max-time 50 --max-filesize 16777216 --user-agent 'CastingOS/0.7 (https://github.com/PepperMarioYT/CastingOS)' "$url" -o "$tmp/source" &&
        /bin/casting-photo crop "$w" "$h" < "$tmp/source" > "$tmp/picture.jpg"; then
         mv "$tmp/picture.jpg" "$dest/$group - $name.jpg"
         printf '%s\n%s\n' "$credit" "$source" > "$tmp/credit"
         mv "$tmp/credit" "$dest/$group - $name.credit"
+        printf '%s\n' "$size" > "$tmp/size"; mv "$tmp/size" "$base.size"
         success=$((success+1))
     fi
     rm -f "$tmp/source" "$tmp/picture.jpg"
-done < /etc/casting-wallpapers
-if [ "$success" = 6 ]; then
-    printf '%s\n' "$size" > "$tmp/size"; mv "$tmp/size" "$dest/size"
-    report "All 6 wallpapers downloaded."; exit 0
+done < "$manifest"
+if [ "$success" = "$total" ]; then
+    if [ "$pack" = all ]; then printf '%s\n' "$size" > "$tmp/size"; mv "$tmp/size" "$dest/size"; fi
+    report "All $total wallpapers in this library are saved."; exit 0
 fi
-report "Downloaded $success of 6. Reconnect and retry."
+report "Saved $success of $total. Reconnect and retry."
 exit 1
