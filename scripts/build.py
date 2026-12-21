@@ -206,7 +206,9 @@ def main():
             raise SystemExit("RTL8821AU firmware missing from Wi-Fi package tree")
         shutil.copy2(PROJECT/"rootfs/wifi",root/"bin/wifi")
     else: print("WARNING: Wi-Fi modules only; no firmware or connection tools. See --wifi-root.")
-    run("gcc","-std=c11","-O2","-Wall","-Wextra","-Werror","-static","-s",PROJECT/"src/casting.c",PROJECT/"src/media_share.c",PROJECT/"src/kvmcast.c",PROJECT/"src/wifi_ui.c",PROJECT/"src/outputs.c",PROJECT/"src/wfd_client.c","-lz","-lm","-o",root/"bin/casting-ui")
+    native_atlas=PROJECT/"build/generated/font_native.h"
+    run("python3",PROJECT/"scripts/generate_font.py","--native",native_atlas)
+    run("gcc","-std=c11","-O2","-Wall","-Wextra","-Werror","-static","-s","-I"+str(native_atlas.parent),PROJECT/"src/casting.c",PROJECT/"src/media_share.c",PROJECT/"src/kvmcast.c",PROJECT/"src/wifi_ui.c",PROJECT/"src/outputs.c",PROJECT/"src/wfd_client.c","-lz","-lm","-o",root/"bin/casting-ui")
     run(root/"bin/casting-ui","--self-test")
     run("gcc","-std=c11","-O2","-Wall","-Wextra","-Werror","-s",PROJECT/"src/casting_clock.c","-o",root/"bin/casting-clock")
     if not a.wifi_root:raise SystemExit("0.6 media runtime requires --wifi-root for the matching libc loader")

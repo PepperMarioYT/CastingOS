@@ -34,6 +34,7 @@
 #include <sys/wait.h>
 #include <sys/utsname.h>
 #include "font_atlas.h"
+#include "font_native.h"
 #include "auto_update.h"
 #include "prerelease.h"
 #include "battery_state.h"
@@ -196,8 +197,7 @@ static const char *modes[]={"Miracast","KVMCast"};
 static const char *transport[]={"Wi-Fi Direct wireless display","Middleman mode (Ethernet / LAN)"};
 #define HOME_COUNT ((int)(sizeof home_names/sizeof home_names[0]))
 static int home_count(const State *s){return HOME_COUNT-(s->live?0:1);}
-/* Area-weight physical pixels for rectangles, glyphs, and analytic shape
-   coverage. Color storage is allocated only when a wallpaper is actually used. */
+/* Composite each primitive once per destination pixel. */
 static float clamp01(float x){return x<0?0:x>1?1:x;}
 static uint8_t mix(uint8_t old,uint8_t value,unsigned alpha){return (uint8_t)(((unsigned)old*(255-alpha)+(unsigned)value*alpha+127)/255);}
 static void blend_at(size_t k,uint8_t gray,unsigned alpha){
@@ -230,32 +230,73 @@ static void area(int x,int y,int w,int h,uint8_t gray,unsigned alpha){
     }
 }
 static void rect(int x,int y,int w,int h,uint8_t a){area(x,y,w,h,a,255);}
-static void blend(int x,int y,uint8_t gray,unsigned alpha){area(x,y,1,1,gray,alpha);}
-static void coverage(int x,int y,uint8_t gray,float c){blend(x,y,gray,(unsigned)(clamp01(c)*255.0f+0.5f));}
-static void line(int x,int y,int x2,int y2,int n,uint8_t a){
-    int pad=n/2+2, xmin=(x<x2?x:x2)-pad,xmax=(x>x2?x:x2)+pad;
-    int ymin=(y<y2?y:y2)-pad,ymax=(y>y2?y:y2)+pad;
-    float dx=x2-x,dy=y2-y,len2=dx*dx+dy*dy,r=n*.5f;
-    for(int j=ymin;j<=ymax;j++)for(int i=xmin;i<=xmax;i++){
-        float px=i-x,py=j-y,t=len2?clamp01((px*dx+py*dy)/len2):0;
-        float sx=px-t*dx,sy=py-t*dy;
-        coverage(i,j,a,r+.5f-sqrtf(sx*sx+sy*sy));
+/* Native-raster coverage: the design grid defines positions, never an
+   intermediate image. Only boundary pixels need 16 subpixel samples. */
+enum ShapeKind { SHAPE_LINE, SHAPE_RING, SHAPE_QUARTER, SHAPE_DISK, SHAPE_WIFI };
+typedef struct {enum ShapeKind kind;float x,y,dx,dy,invlen2,r,n;} Shape;
+static float shape_distance(const Shape *s,float x,float y){
+    x-=s->x;y-=s->y;
+    if(s->kind==SHAPE_LINE){
+        float t=clamp01((x*s->dx+y*s->dy)*s->invlen2);
+        x-=t*s->dx;y-=t*s->dy;
+        return s->r-sqrtf(x*x+y*y);
     }
+    float d=sqrtf(x*x+y*y);
+    if(s->kind==SHAPE_DISK)return s->r-d;
+    d=s->n-fabsf(d-s->r);
+    if(s->kind==SHAPE_QUARTER)d=fminf(d,fminf(x,-y));
+    if(s->kind==SHAPE_WIFI)d=fminf(d,(-y-fabsf(x))*.70710678f);
+    return d;
+}
+static int raster_bound(float v,unsigned limit){
+    if(v<0)return 0;
+    if(v>(float)limit)return (int)limit;
+    return (int)v;
+}
+static void raster_shape(Shape s,float xmin,float ymin,float xmax,float ymax,uint8_t gray){
+    if(measure_status)return;
+    s.x+=draw_dx+.5f;s.y+=.5f;
+    const float sx=(float)W/vw,sy=(float)H/vh,foot=.5f*sqrtf(sx*sx+sy*sy);
+    int left=raster_bound(floorf((xmin+draw_dx+.5f)/sx),vw);
+    int right=raster_bound(ceilf((xmax+draw_dx+.5f)/sx),vw);
+    int top=raster_bound(floorf((ymin+.5f)/sy),vh);
+    int bottom=raster_bound(ceilf((ymax+.5f)/sy),vh);
+    gray=(uint8_t)((unsigned)gray*(unsigned)draw_alpha/255u);
+    for(int j=top;j<bottom;j++){
+        float py=(j+.5f)*sy;
+        for(int i=left;i<right;i++){
+            float px=(i+.5f)*sx,d=shape_distance(&s,px,py);
+            if(d<=-foot)continue;
+            unsigned alpha=255;
+            if(d<foot){
+                unsigned hits=0;
+                for(int yy=0;yy<4;yy++)for(int xx=0;xx<4;xx++)
+                    hits+=shape_distance(&s,px+(xx-1.5f)*sx*.25f,py+(yy-1.5f)*sy*.25f)>=0;
+                alpha=(hits*255+8)/16;
+            }
+            blend_at((size_t)(vy+j)*rw+vx+i,gray,alpha);
+        }
+    }
+}
+static void line(int x,int y,int x2,int y2,int n,uint8_t a){
+    float dx=x2-x,dy=y2-y,len2=dx*dx+dy*dy,r=n*.5f;
+    Shape s={SHAPE_LINE,x,y,dx,dy,len2?1.0f/len2:0,r,0};
+    raster_shape(s,fminf(x,x2)-r,fminf(y,y2)-r,fmaxf(x,x2)+r,fmaxf(y,y2)+r,a);
 }
 static void outline(int x,int y,int w,int h,int n,uint8_t a){
     line(x,y,x+w,y,n,a);line(x+w,y,x+w,y+h,n,a);line(x+w,y+h,x,y+h,n,a);line(x,y+h,x,y,n,a);
 }
 static void circle(int x,int y,int r,int n,uint8_t a,bool quadrant){
-    int pad=r+n+2;
-    for(int j=-pad;j<=pad;j++)for(int i=-pad;i<=pad;i++){
-        float c=n+.5f-fabsf(sqrtf((float)i*i+(float)j*j)-r);
-        if(quadrant)c=fminf(c,fminf(i+.5f,.5f-j));
-        coverage(x+i,y+j,a,c);
-    }
+    Shape s={quadrant?SHAPE_QUARTER:SHAPE_RING,x,y,0,0,0,r,n};float pad=r+n;
+    raster_shape(s,x-pad,y-pad,x+pad,y+pad,a);
 }
 static void disk(int x,int y,int r,uint8_t a){
-    for(int j=-r-1;j<=r+1;j++)for(int i=-r-1;i<=r+1;i++)
-        coverage(x+i,y+j,a,r+.5f-sqrtf((float)i*i+(float)j*j));
+    Shape s={SHAPE_DISK,x,y,0,0,0,r,0};
+    raster_shape(s,x-r,y-r,x+r,y+r,a);
+}
+static void wifi_arc(int x,int y,int r,uint8_t a){
+    Shape s={SHAPE_WIFI,x,y,0,0,0,r,3};float pad=r+3;
+    raster_shape(s,x-pad,y-pad,x+pad,y,a);
 }
 static const Font *font_for(int scale){return scale<=2?&font_0:scale==3?&font_1:&font_2;}
 static const Glyph *glyph_for(const Font *f,unsigned c){return f->glyphs+((c>=32&&c<=126)?c-32:(c>=160&&c<=255)?95+c-160:'?'-32);}
@@ -270,15 +311,41 @@ static int textwidth(const char *s,int scale){
     while(*s)pen+=glyph_for(f,next_utf(&s))->advance;
     return (pen+32)/64;
 }
-static void textat(int x,int y,const char *s,int scale,uint8_t a){
-    const Font *f=font_for(scale);int pen=x*64,baseline=y+f->cap;
-    while(*s){
-        const Glyph *g=glyph_for(f,next_utf(&s));int left=(pen+32)/64+g->x,top=baseline+g->y;
-        for(int j=0;j<g->h;j++)for(int i=0;i<g->w;i++){
-            unsigned alpha=f->pixels[g->offset+(size_t)j*g->w+i];
-            if(alpha)blend(left+i,top+j,a,alpha);
+/* Area-integrate a complete 2x font mask over each destination pixel.
+   Transparent space outside the glyph contributes zero. Blend once. */
+static void raster_glyph(float left,float top,const Glyph *g,const uint8_t *pixels,uint8_t gray){
+    if(measure_status||!g->w||!g->h)return;
+    left+=draw_dx;
+    const float xs=(float)vw/W,ys=(float)vh/H;
+    const float stepx=2.0f/xs,stepy=2.0f/ys,normalizer=1.0f/(stepx*stepy);
+    int x0=raster_bound(floorf(left*xs),vw),x1=raster_bound(ceilf((left+g->w*.5f)*xs),vw);
+    int y0=raster_bound(floorf(top*ys),vh),y1=raster_bound(ceilf((top+g->h*.5f)*ys),vh);
+    gray=(uint8_t)((unsigned)gray*(unsigned)draw_alpha/255u);
+    for(int y=y0;y<y1;y++){
+        float sy=y*stepy-top*2.0f,ya=fmaxf(sy,0),yb=fminf(sy+stepy,g->h);
+        for(int x=x0;x<x1;x++){
+            float sx=x*stepx-left*2.0f,xa=fmaxf(sx,0),xb=fminf(sx+stepx,g->w),sum=0;
+            if(xb<=xa||yb<=ya)continue;
+            for(int j=(int)ya;j<(int)ceilf(yb);j++){
+                float wy=fminf(yb,j+1)-fmaxf(ya,j);
+                for(int i=(int)xa;i<(int)ceilf(xb);i++){
+                    float wx=fminf(xb,i+1)-fmaxf(xa,i);
+                    sum+=pixels[g->offset+(size_t)j*g->w+i]*wx*wy;
+                }
+            }
+            unsigned alpha=(unsigned)fminf(255.0f,fmaxf(0,sum*normalizer+.5f));
+            blend_at((size_t)(vy+y)*rw+vx+x,gray,alpha);
         }
-        pen+=g->advance;
+    }
+}
+static void textat(int x,int y,const char *s,int scale,uint8_t a){
+    const Font *f=font_for(scale),*native=scale<=2?&native_0:scale==3?&native_1:&native_2;
+    int pen=x*64,baseline=y+f->cap;
+    while(*s){
+        unsigned c=next_utf(&s);
+        const Glyph *g=glyph_for(native,c);
+        raster_glyph(pen/64.0f+g->x*.5f,baseline+g->y*.5f,g,native->pixels,a);
+        pen+=glyph_for(f,c)->advance;
     }
 }
 static void center(int y,const char *s,int scale,uint8_t a){textat((W-textwidth(s,scale))/2,y,s,scale,a);}
@@ -305,10 +372,7 @@ static void draw_icon(enum icon ic,int x,int y,uint8_t a){
     case I_INFO:circle(x,y,45,3,a,false);disk(x,y-21,3,a);rect(x-3,y-9,6,33,a);break;
     case I_TERM:outline(x-56,y-40,112,80,5,a);line(x-34,y-17,x-19,y-3,5,a);line(x-19,y-3,x-34,y+11,5,a);line(x-5,y+14,x+23,y+14,5,a);break;
     case I_WIFI:
-        for(int r=20;r<=65;r+=22)for(int j=-r-4;j<0;j++)for(int i=-r;i<=r;i++){
-            float c=fminf(3.0f-fabsf(sqrtf((float)i*i+(float)j*j)-r),(-j-fabsf((float)i))*0.7f);
-            coverage(x+i,y+30+j,a,c);
-        }
+        for(int r=20;r<=65;r+=22)wifi_arc(x,y+30,r,a);
         disk(x,y+30,5,a);break;
     case I_CLOCK:circle(x,y,43,3,a,false);line(x,y,x,y-26,4,a);line(x,y,x+17,y+10,4,a);break;
     case I_NETWORK:disk(x,y-32,9,a);disk(x-39,y+33,9,a);disk(x+39,y+33,9,a);
@@ -1225,7 +1289,7 @@ static bool slide_next(State *s,int direction){
         else if(load_wallpaper(names[chosen],library)){snprintf(s->wall_shown,sizeof s->wall_shown,"%s",names[chosen]);ok=true;}
     }globfree(&g);return ok;
 }
-static void state_init(State *s,bool live){memset(s,0,sizeof *s);s->live=live;s->page=live?SETUP:HOME;s->boot=-1;s->mode=1;s->clock_visible=true;s->clock_24=true;s->discovery_on=true;s->volume=75;s->wifi_bars=-1;s->battery=-1;s->battery_health=-1;s->standby_seconds=120;s->brightness=-1;strcpy(s->release_label,"0.7-rc1");s->standby_style=2;s->wall_return=SYSTEM_SETTINGS;s->wall_builtin=1;s->ambient_clock=true;s->ambient_address=false;s->ambient_hints=true;s->ambient_drift=false;s->settings_group=-1;s->rtc_sync=true;s->boot_animation=true;s->start_receiver=true;s->receiver_enabled=true;s->allow_sharing=true;s->standby_pairing=true;s->status_battery=true;s->status_network=true;s->status_audio=true;s->status_cast=true;s->wallpaper_brightness=80;s->wall_interval=2;s->ambient_date=true;s->ambient_details=true;s->ambient_title=true;s->ambient_opacity=65;s->about_return=SYSTEM_SETTINGS;s->cast_return=HOME;strcpy(s->region_code,"US");s->output_count=1;s->system_sounds=true;s->auto_time=true;s->auto_update=true;strcpy(s->receiver_name,"Casting OS");strcpy(s->wfd_status,"Enter to start Wi-Fi Direct discovery");update_clock(s);s->has_network=network_present();s->cores=(int)sysconf(_SC_NPROCESSORS_ONLN);FILE *f=fopen("/proc/meminfo","r");if(f){unsigned kb=0;if(fscanf(f,"MemTotal: %u kB",&kb)==1)s->ram_mib=kb/1024;fclose(f);}}
+static void state_init(State *s,bool live){memset(s,0,sizeof *s);s->live=live;s->page=live?SETUP:HOME;s->boot=-1;s->mode=1;s->clock_visible=true;s->clock_24=true;s->discovery_on=true;s->volume=75;s->wifi_bars=-1;s->battery=-1;s->battery_health=-1;s->standby_seconds=120;s->brightness=-1;strcpy(s->release_label,"0.7-rc2");s->standby_style=2;s->wall_return=SYSTEM_SETTINGS;s->wall_builtin=1;s->ambient_clock=true;s->ambient_address=false;s->ambient_hints=true;s->ambient_drift=false;s->settings_group=-1;s->rtc_sync=true;s->boot_animation=true;s->start_receiver=true;s->receiver_enabled=true;s->allow_sharing=true;s->standby_pairing=true;s->status_battery=true;s->status_network=true;s->status_audio=true;s->status_cast=true;s->wallpaper_brightness=80;s->wall_interval=2;s->ambient_date=true;s->ambient_details=true;s->ambient_title=true;s->ambient_opacity=65;s->about_return=SYSTEM_SETTINGS;s->cast_return=HOME;strcpy(s->region_code,"US");s->output_count=1;s->system_sounds=true;s->auto_time=true;s->auto_update=true;strcpy(s->receiver_name,"Casting OS");strcpy(s->wfd_status,"Enter to start Wi-Fi Direct discovery");update_clock(s);s->has_network=network_present();s->cores=(int)sysconf(_SC_NPROCESSORS_ONLN);FILE *f=fopen("/proc/meminfo","r");if(f){unsigned kb=0;if(fscanf(f,"MemTotal: %u kB",&kb)==1)s->ram_mib=kb/1024;fclose(f);}}
 static bool settings_key(State *s,unsigned key){
     bool enter=key==KEY_ENTER||key==KEY_KPENTER;
     int d=key==KEY_LEFT?-1:1;
@@ -1802,7 +1866,7 @@ static int preview(const char *dir){
         fprintf(f,"P5\n%u %u\n255\n",rw,rh);size_t written=fwrite(canvas,1,RASTER_BYTES,f);if(fclose(f)||written!=RASTER_BYTES)return 1;
     }
     s.live=false;s.state_available=true;s.mode=1;s.receiver_active=true;s.boot=-1;s.battery_present=true;s.battery=62;
-    strcpy(s.clock,"19:42");strcpy(s.date,"Sunday, December 20");strcpy(s.update_label,"0.7-rc1");s.update_phase[0]=0;
+    strcpy(s.clock,"19:42");strcpy(s.date,"Sunday, December 20");strcpy(s.update_label,"0.7-rc2");s.update_phase[0]=0;
     for(int i=-1;i<SG_COUNT;i++){
         s.page=SYSTEM_SETTINGS;s.settings_group=i;s.setting=0;s.settings_category=0;
         render(&s);char path[512];snprintf(path,sizeof path,"%s/settings-%d.ppm",dir,i);
@@ -1936,6 +2000,41 @@ static int test_driver_probe(const char *netdir,const char *marker,bool expected
     State s={0};miracast_driver_probe(&s,netdir,marker);
     if(expected?strcmp(s.legacy_iface,"wlan0")!=0:!!s.legacy_iface[0])return 1;
     if(s.driver_present!=expected)return 2;
+    return 0;
+}
+/* Regression for the RC1 fractional-scale grid: opaque interiors stay
+   opaque at every tested aspect/resolution, and edges are antialiased. */
+static int test_native_aa(void){
+    static const unsigned dims[][2]={{854,480},{1280,720},{1280,800},{640,480}};
+    uint8_t mask[48*48];Glyph g={.w=48,.h=48};
+    for(size_t n=0;n<sizeof dims/sizeof dims[0];n++){
+        if(!ui_resize(dims[n][0],dims[n][1]))return 180;
+        draw_dx=0;draw_alpha=255;draw_tint=0;measure_status=false;
+        memset(canvas,0,RASTER_BYTES);
+        line(100,100,300,100,16,255);disk(180,180,20,255);circle(300,180,25,6,255,false);
+        unsigned partial=0;
+        for(unsigned j=0;j<vh;j++)for(unsigned i=0;i<vw;i++){
+            float x=(i+.5f)*W/vw-.5f,y=(j+.5f)*H/vh-.5f;
+            uint8_t p=canvas[(size_t)(vy+j)*rw+vx+i];
+            if((x>110&&x<290&&fabsf(y-100)<5)||
+               ((x-180)*(x-180)+(y-180)*(y-180)<225)||
+               fabsf(sqrtf((x-300)*(x-300)+(y-180)*(y-180))-25)<3){
+                if(p!=255)return 181;
+            }
+            partial+=p>0&&p<255;
+        }
+        if(!partial)return 182;
+        for(unsigned opacity=128;opacity<=255;opacity+=127){
+            memset(mask,opacity,sizeof mask);memset(canvas,32,RASTER_BYTES);
+            raster_glyph(100.25f,100.25f,&g,mask,255);
+            for(unsigned j=0;j<vh;j++)for(unsigned i=0;i<vw;i++){
+                float x=(i+.5f)*W/vw,y=(j+.5f)*H/vh;
+                if(x>103&&x<121&&y>103&&y<121&&canvas[(size_t)(vy+j)*rw+vx+i]!=mix(32,255,opacity))return 183;
+            }
+        }
+    }
+    if(!ui_resize(W,H))return 184;
+    puts("Native 4x4 edge AA and 2x font coverage: seamless opaque and translucent interiors at 854w, 1280w and 640w.");
     return 0;
 }
 static int test(void){
@@ -2076,6 +2175,7 @@ static int test(void){
     bool partial=false;for(size_t i=0;i<RASTER_BYTES;i++)if(canvas[i]>0&&canvas[i]<255)partial=true;
     if(!partial||!ui_resize(W,H))return 135;
     puts("Color and monochrome wallpapers, Ambient status backing and bottom corners, slideshow, persisted controls and fractional AA passed.");
+    int aa_test=test_native_aa();if(aa_test)return aa_test;
     state_init(&s,false);s.page=STANDBY;s.standby_style=2;
     if(!handle(&s,KEY_B)||s.wall_builtin!=2||!handle(&s,KEY_W)||s.page!=WALLPAPER_LIBRARY)return 136;
     if(!handle(&s,KEY_ESC)||s.page!=STANDBY||!handle(&s,KEY_D)||s.page!=WALLPAPER_DOWNLOAD)return 137;
