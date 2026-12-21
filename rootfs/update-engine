@@ -96,7 +96,7 @@ update_prepare(){
     rm -f "$stage/.manifest" "$stage/.signature" "$stage/.operations"
     return 0
 }
-# Release warnings are a separate optional-for-legacy-client, mandatory-for-v9+
+# Release warnings are a separate optional-for-legacy-client, mandatory-from-RC1
 # signed asset of the latest release. Bind them to the exact signed catalog.
 # catalog, plan, warnings file and output (label|message per planned edge).
 update_warning_plan(){

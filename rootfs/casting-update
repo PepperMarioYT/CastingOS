@@ -135,7 +135,7 @@ resume_plan(){
     [ "$(wc -l < "$RUN/plan" | tr -d ' ')" = "$((target-current))" ] || fail "Update chain is incomplete."
     if ! update_warning_plan "$STORE/catalog.txt" "$RUN/plan" "$STORE/warnings.txt" "$RUN/frozen-warnings" ||
        { [ -s "$RUN/frozen-warnings" ] && [ "$(cat "$STORE/warnings-approved" 2>/dev/null || true)" != "$(update_hash "$STORE/warnings.txt")" ]; }; then
-        # Pre-v9 chain was approved without warnings. Confirm this boot and
+        # Pre-RC1 chain was approved without warnings. Confirm this boot and
         # require a fresh check before continuing, instead of bypassing review.
         stop_chain
         status error "Update paused. Check again to review remaining updates."

@@ -1,6 +1,16 @@
-# Casting OS 0.7 Beta 9 — Ambient and Update Review
+# Casting OS 0.7 RC1 — Release Candidate 1
 
-A tiny, keyboard-first Linux receiver appliance. **Beta 9, not production-ready.** See BETA9-NOTES.md for current changes, BETA8-NOTES.md for Beta 8, BETA7-NOTES.md for Beta 7, BETA6-NOTES.md for Beta 6, BETA5-NOTES.md for Beta 5, BETA4-NOTES.md for Beta 4, BETA3-NOTES.md for Beta 3, BETA2-NOTES.md for Beta 2, BETA-NOTES.md for Beta 1, ALPHA-NOTES.md for the installer and OOBE, and RELEASE-PLAN-0.7.md for future release gates. Download verified builds from the GitHub Releases page, or build the image locally.
+A tiny, keyboard-first Linux receiver appliance. **Release candidate, not production-ready.** See RC1-NOTES.md for current changes, BETA9-NOTES.md for the unpublished Beta 9, BETA8-NOTES.md for Beta 8, BETA7-NOTES.md for Beta 7, BETA6-NOTES.md for Beta 6, BETA5-NOTES.md for Beta 5, BETA4-NOTES.md for Beta 4, BETA3-NOTES.md for Beta 3, BETA2-NOTES.md for Beta 2, BETA-NOTES.md for Beta 1, ALPHA-NOTES.md for the installer and OOBE, and RELEASE-PLAN-0.7.md for future release gates. Download verified builds from the GitHub Releases page, or build the image locally.
+
+## Prerelease period
+
+RC1 is a testing build. System screens identify the prerelease and show its
+remaining days. Installed prereleases show an Update Now notice 30 days after
+the UTC release-build timestamp; it opens the signed updater. If offline or
+the clock is wrong, use W (Wi-Fi) or T (sync clock) on the update screen.
+Live media remains usable for installation and recovery, and cast video is
+not watermarked. An incorrect clock earlier than the release timestamp is
+treated as unknown instead of expired.
 
 ## Licensing
 
@@ -8,7 +18,7 @@ KVMCast is MIT-licensed; see LICENSES/MIT.txt. Casting OS core licensing and the
 
 ## Quick start
 
-1. Prefer a virtual machine first. Attach `CastingOS-0.7-beta9-x86_64.iso` as the virtual CD. Use at least 512 MiB RAM, two virtual CPUs, standard VGA graphics when available, and a virtual Ethernet adapter.
+1. Prefer a virtual machine first. Attach `CastingOS-0.7-rc1-x86_64.iso` as the virtual CD. Use at least 512 MiB RAM, two virtual CPUs, standard VGA graphics when available, and a virtual Ethernet adapter.
 2. For a physical x86-64 PC, write the ISO as a **raw boot image** to an empty USB stick using a trusted imaging utility. This erases the selected USB stick, so back up its contents and double-check that the selected device is the USB, not your computer's drive.
 3. Boot in legacy BIOS or 64-bit UEFI mode. This privately built UEFI image is unsigned and therefore is not supported by Secure Boot. Prefer a compatible virtual machine for testing rather than changing security settings.
 4. On the Try Casting OS screen, press Enter. The live receiver defaults to KVMCast Middleman mode. Plug the receiver into an existing network with Ethernet and DHCP. A wireless sender on the same LAN can also connect. For wireless receiver setup, open Settings from the launcher (Right, Enter from Cast), then Network → Wi-Fi.

@@ -2,7 +2,7 @@
 """Build a live x86-64 Casting OS ISO from a distro kernel and BusyBox.
 Run on Linux; no privileged commands, disk writes, or mounts are performed.
 """
-import argparse, gzip, hashlib, lzma, os, re, shlex, shutil, stat, subprocess, zipfile
+import argparse, gzip, hashlib, lzma, os, re, shlex, shutil, stat, subprocess, time, zipfile
 from pathlib import Path
 
 PROJECT=Path(__file__).resolve().parents[1]
@@ -162,11 +162,16 @@ def main():
     ap.add_argument("--output",type=Path,default=PROJECT/"build")
     ap.add_argument("--release-sequence",type=int,default=1)
     ap.add_argument("--release-name",default="0.7-beta1")
+    ap.add_argument("--release-epoch",type=int,help="UTC release timestamp in seconds; prerelease expiry starts here")
     ap.add_argument("--update-public-key",type=Path,help="Release Ed25519 PUBLIC key (never a private key)")
     a=ap.parse_args()
     import re
     if not 1<=a.release_sequence<=999999 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,47}",a.release_name):
         ap.error("Invalid release identity")
+    is_prerelease=bool(re.search(r"-(?:alpha|beta|rc)[0-9]*$",a.release_name))
+    release_epoch=a.release_epoch if a.release_epoch is not None else int(time.time())
+    if not 1704067200<=release_epoch<=4102444800:
+        ap.error("Invalid release timestamp")
     if a.without_experimental_driver and (a.experimental_driver or a.experimental_driver_source):ap.error("Cannot combine --without-experimental-driver with explicit driver assets")
     if not a.without_experimental_driver and not a.experimental_driver and not a.experimental_driver_source:
         local=PROJECT/"experimental-driver"
@@ -214,6 +219,8 @@ def main():
     from update_bundle import bundle as bundle_update
     bundle_update(PROJECT,root,a.grub_dir.resolve(),a.update_public_key)
     write(root/"etc/casting-release",f"{a.release_sequence} {a.release_name}\n")
+    if is_prerelease:
+        write(root/"etc/casting-prerelease",f"{a.release_name} {release_epoch}\n")
     from install_bundle import bundle as bundle_install
     bundle_install(PROJECT,root,a.installer_root.resolve(),a.grub_dir.resolve())
     # IANA rules, country names, and representative city entries; no network needed.

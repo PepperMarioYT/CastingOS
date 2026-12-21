@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Destructive installer test confined to a new sparse disk image in QEMU.
 Never passes any host block device to QEMU."""
-import argparse,json,subprocess,time,os,shutil
+import argparse,json,subprocess,time,os,shutil,datetime
 from pathlib import Path
 p=argparse.ArgumentParser()
 p.add_argument('--qemu',required=True,type=Path);p.add_argument('--qemu-data',required=True,type=Path)
@@ -12,9 +12,13 @@ disk=a.out/'test-disposable.raw'
 # Never overwrite a pre-existing image.
 with disk.open('xb') as f:f.truncate(4*1024**3)
 class VM:
- def __init__(self,name,live=False,uefi=False):
+ def __init__(self,name,live=False,uefi=False,rtc=None):
     self.name=name;self.log=a.out/(name+'.serial');self.errors=(a.out/(name+'.errors')).open('w')
-    args=[str(a.qemu),'-L',str(a.qemu_data),'-machine','pc,accel=tcg','-cpu','qemu64','-smp','2','-m','768','-vga','std','-display','none','-serial','file:'+str(self.log),'-qmp','stdio','-netdev','user,id=n','-device','e1000,netdev=n','-drive',f'file={disk},format=raw,if=ide,index=0','-no-reboot']
+    args=[str(a.qemu),'-L',str(a.qemu_data),'-machine','pc,accel=tcg','-cpu','qemu64','-smp','2','-m','768','-vga','std','-display','none','-serial','file:'+str(self.log),'-qmp','stdio','-drive',f'file={disk},format=raw,if=ide,index=0','-no-reboot']
+    # Expiry tests intentionally have no NIC: network clock sync must not
+    # undo the guest-only simulated future date.
+    if rtc:args+=['-nic','none','-rtc','base='+rtc]
+    else:args+=['-netdev','user,id=n','-device','e1000,netdev=n']
     if live:args+=['-boot','d','-cdrom',str(a.iso)]
     else:args+=['-boot','c']
     if uefi:
@@ -90,11 +94,32 @@ try:
  v.key('ret');v.wait_text('wallpaper library');v.key('esc');v.wait_text('preferred casting mode')
  v.key('ret');v.wait_text("ready to cast")
  v.key('ret');v.wait_text('kvmcast');time.sleep(1.5)
- v.key('esc');v.wait_text('standby');v.key('meta_l');v.wait_text('kvmcast')
- v.key('ctrl-alt-f2');time.sleep(.7);v.line('test -s /run/casting-state/settings/preferences && echo PERSIST-OK >/dev/ttyS0');v.wait_log('PERSIST-OK',15)
+ # Ambient is the default standby style. It deliberately has no central
+ # Standby label, so assert its actual unique content and functional navigation.
+ v.key('esc');v.wait_text('change wallpaper');v.wait_text('available to cast')
+ v.key('w');v.wait_text('choose wallpaper library');v.key('esc');v.wait_text('change wallpaper')
+ v.key('b');time.sleep(1.5);v.key('meta_l');v.wait_text('kvmcast')
+ v.key('ctrl-alt-f2');time.sleep(.7);v.line('grep -qx style=2 /run/casting-state/settings/preferences && grep -qx wall_builtin=2 /run/casting-state/settings/preferences && echo PERSIST-OK >/dev/ttyS0');v.wait_log('PERSIST-OK',15)
  v.line('sync');v.line('exit');time.sleep(.4)
 finally:v.close()
 v=VM('installed-uefi',uefi=True)
 try:
  v.wait_log('UI started');v.wait_text('kvmcast');print('Installed BIOS/OOBE and UEFI persistent boot passed.',flush=True)
+finally:v.close()
+
+# A guest-only future clock verifies the real installed initramfs expiry path.
+# It does not change the runner or host clock.
+future=(datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(days=31)).strftime('%Y-%m-%dT%H:%M:%S')
+v=VM('expired-bios',rtc=future)
+try:
+ v.wait_log('UI started');v.wait_text('finished its course');v.wait_text('update now')
+ v.key('esc');v.key('meta_l');v.wait_text('finished its course')
+ for key in ('up','up','down','down','left','right','left','right','b','a','meta_l'):v.key(key)
+ v.wait_text('kvmcast')
+ print('Expired prerelease local recovery sequence accepted.',flush=True)
+finally:v.close()
+v=VM('expired-again',rtc=future)
+try:
+ v.wait_log('UI started');v.wait_text('finished its course')
+ print('Expiry returns on reboot; bypass is not persisted.',flush=True)
 finally:v.close()

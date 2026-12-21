@@ -1,12 +1,12 @@
-name: Build and stage Casting OS Beta 9 (automated release)
+name: Build and stage Casting OS RC1 (automated release)
 on:
   workflow_dispatch:
   push:
     branches: [main]
     paths:
-      - '.github/workflows/stage-beta9.yml'
-      - 'scripts/ci-build-beta9.sh'
-      - 'scripts/ci-stage-beta9.sh'
+      - '.github/workflows/stage-rc1.yml'
+      - 'scripts/ci-build-rc1.sh'
+      - 'scripts/ci-stage-rc1.sh'
 
 permissions:
   contents: write
@@ -32,7 +32,7 @@ jobs:
           git -C "$RUNNER_TEMP/casting-source" checkout --detach FETCH_HEAD
           test "$(git -C "$RUNNER_TEMP/casting-source" rev-parse HEAD)" = "$GITHUB_SHA"
           cp -a "$RUNNER_TEMP/casting-source" "$RUNNER_TEMP/casting-build-source"
-      - name: Build matching kernel, driver and tested Beta 9 ISO in isolated Debian container
+      - name: Build matching kernel, driver and tested RC1 ISO in isolated Debian container
         shell: bash
         run: |
           set -euo pipefail
@@ -42,7 +42,7 @@ jobs:
             --mount "type=bind,src=$RUNNER_TEMP/casting-build-source,dst=/src" \
             --mount "type=bind,src=$RUNNER_TEMP/casting-stage,dst=/stage" \
             --env "CASTING_SOURCE_SHA=$GITHUB_SHA" --env "CASTING_IMAGE_REF=$image_ref" \
-            --workdir /src "$image_ref" bash scripts/ci-build-beta9.sh
+            --workdir /src "$image_ref" bash scripts/ci-build-rc1.sh
       - name: Retrieve and verify exact signed Beta 8 base (read only)
         shell: bash
         env:
@@ -50,8 +50,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/casting-source"
-          bash scripts/ci-stage-beta9.sh fetch "$RUNNER_TEMP/casting-stage" "$RUNNER_TEMP/casting-previous"
-      - name: Sign Beta 8 to Beta 9 update, verify reconstructed boot files
+          bash scripts/ci-stage-rc1.sh fetch "$RUNNER_TEMP/casting-stage" "$RUNNER_TEMP/casting-previous"
+      - name: Sign Beta 8 to RC1 update, verify reconstructed boot files
         shell: bash
         env:
           CASTING_OS_SIGNING_KEY: ${{ secrets.CASTING_OS_SIGNING_KEY }}
@@ -60,7 +60,7 @@ jobs:
           cd "$RUNNER_TEMP/casting-source"
           git diff --exit-code
           test -z "$(git status --porcelain)"
-          bash scripts/ci-stage-beta9.sh sign "$RUNNER_TEMP/casting-stage" "$RUNNER_TEMP/casting-previous"
+          bash scripts/ci-stage-rc1.sh sign "$RUNNER_TEMP/casting-stage" "$RUNNER_TEMP/casting-previous"
       - name: Create or verify draft, attach and download-verify signed assets
         shell: bash
         env:
@@ -68,7 +68,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/casting-source"
-          bash scripts/ci-stage-beta9.sh upload "$RUNNER_TEMP/casting-stage" "$RUNNER_TEMP/casting-previous"
+          bash scripts/ci-stage-rc1.sh upload "$RUNNER_TEMP/casting-stage" "$RUNNER_TEMP/casting-previous"
 
   windows-sender:
     needs: stage
@@ -101,7 +101,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/ci-native-attach-beta9.sh KVMCast-windows-x64.zip
+        run: bash scripts/ci-native-attach-rc1.sh KVMCast-windows-x64.zip
 
   linux-sender:
     needs: stage
@@ -132,7 +132,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/ci-native-attach-beta9.sh KVMCast-linux-x86_64.tar.gz
+        run: bash scripts/ci-native-attach-rc1.sh KVMCast-linux-x86_64.tar.gz
 
   macos-sender:
     needs: stage
@@ -161,7 +161,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/ci-native-attach-beta9.sh KVMCast-macos-universal.zip
+        run: bash scripts/ci-native-attach-rc1.sh KVMCast-macos-universal.zip
 
   publish:
     needs: [stage, windows-sender, linux-sender, macos-sender]
@@ -183,14 +183,14 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/ci-publish-beta9.sh fetch "$RUNNER_TEMP/release-assets"
+        run: bash scripts/ci-publish-rc1.sh fetch "$RUNNER_TEMP/release-assets"
       - name: Sign native sender checksums with production key
         shell: bash
         env:
           CASTING_OS_SIGNING_KEY: ${{ secrets.CASTING_OS_SIGNING_KEY }}
-        run: bash scripts/ci-publish-beta9.sh sign-native "$RUNNER_TEMP/release-assets"
+        run: bash scripts/ci-publish-rc1.sh sign-native "$RUNNER_TEMP/release-assets"
       - name: Publish verified prerelease and activate signed catalog
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/ci-publish-beta9.sh publish "$RUNNER_TEMP/release-assets"
+        run: bash scripts/ci-publish-rc1.sh publish "$RUNNER_TEMP/release-assets"
