@@ -51,6 +51,35 @@ with tempfile.TemporaryDirectory(dir=TMP) as tmp:
     shell('update_catalog_plan "$1" "$2" "$3" "$4"',catalog,'3','0.7-rc1',plan)
     assert not plan.read_text()
     print('Signed sequential catalog and current-version detection passed')
+    source=t/'warnings-source.txt';warnings=t/'warnings.txt';output=t/'review'
+    source.write_text('2|First update needs attention.\n3|Read this warning too.\n')
+    call('python3',ROOT/'scripts/make_warnings.py',catalog,source,warnings)
+    def sign_warning():
+        sig=pathlib.Path(str(warnings)+'.sig')
+        sig.unlink(missing_ok=True)
+        call('ssh-keygen','-Y','sign','-f',key,'-n','casting-os-update',warnings)
+    sign_warning()
+    shell('update_catalog_plan "$1" 1 0.7-beta1 "$2"',catalog,plan)
+    shell('update_warning_plan "$@"',catalog,plan,warnings,output)
+    assert output.read_text().splitlines()==['0.7-beta2|First update needs attention.','0.7-rc1|Read this warning too.']
+    for action in ('start','start-auto'):
+        assert shell('update_warning_allowed "$@"',output,action,check=False).returncode
+    shell('update_warning_allowed "$@"',output,'start-reviewed')
+    shell('update_catalog_plan "$1" 2 0.7-beta2 "$2"',catalog,plan)
+    shell('update_warning_plan "$@"',catalog,plan,warnings,output)
+    assert output.read_text().splitlines()==['0.7-rc1|Read this warning too.']
+    original=warnings.read_text();warnings.write_text(original.replace('attention','something'))
+    assert shell('update_warning_plan "$@"',catalog,plan,warnings,output,check=False).returncode
+    warnings.write_text(original.replace('catalog ','catalog 0'));sign_warning()
+    assert shell('update_warning_plan "$@"',catalog,plan,warnings,output,check=False).returncode
+    warnings.write_text(original+'99|Unrelated warning.\n');sign_warning()
+    assert shell('update_warning_plan "$@"',catalog,plan,warnings,output,check=False).returncode
+    source.write_text('# No release warnings.\n')
+    call('python3',ROOT/'scripts/make_warnings.py',catalog,source,warnings);sign_warning()
+    shell('update_warning_plan "$@"',catalog,plan,warnings,output)
+    assert not output.read_text();shell('update_warning_allowed "$@"',output,'start-auto')
+    print('Signed catalog-bound warnings, sequential filtering, review requirement, tamper and wrong catalog rejection passed')
+
     stage=t/'stage';shell('update_prepare "$@"',p1,a,stage,'1','2','0.7-beta1','0.7-beta2')
     for f in b.iterdir():assert (stage/f.name).read_bytes()==f.read_bytes()
     stage2=t/'stage2';shell('update_prepare "$@"',p2,stage,stage2,'2','3','0.7-beta2','0.7-rc1')

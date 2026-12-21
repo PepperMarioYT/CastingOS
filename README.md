@@ -1,6 +1,6 @@
-# Casting OS 0.7 Beta 8 — The Personalization Update
+# Casting OS 0.7 Beta 9 — Ambient and Update Review
 
-A tiny, keyboard-first Linux receiver appliance. **Beta 8, not production-ready.** See BETA8-NOTES.md for current changes, BETA7-NOTES.md for Beta 7, BETA6-NOTES.md for Beta 6, BETA5-NOTES.md for Beta 5, BETA4-NOTES.md for Beta 4, BETA3-NOTES.md for Beta 3, BETA2-NOTES.md for Beta 2, BETA-NOTES.md for Beta 1, ALPHA-NOTES.md for the installer and OOBE, and RELEASE-PLAN-0.7.md for future release gates. Download verified builds from the GitHub Releases page, or build the image locally.
+A tiny, keyboard-first Linux receiver appliance. **Beta 9, not production-ready.** See BETA9-NOTES.md for current changes, BETA8-NOTES.md for Beta 8, BETA7-NOTES.md for Beta 7, BETA6-NOTES.md for Beta 6, BETA5-NOTES.md for Beta 5, BETA4-NOTES.md for Beta 4, BETA3-NOTES.md for Beta 3, BETA2-NOTES.md for Beta 2, BETA-NOTES.md for Beta 1, ALPHA-NOTES.md for the installer and OOBE, and RELEASE-PLAN-0.7.md for future release gates. Download verified builds from the GitHub Releases page, or build the image locally.
 
 ## Licensing
 
@@ -8,7 +8,7 @@ KVMCast is MIT-licensed; see LICENSES/MIT.txt. Casting OS core licensing and the
 
 ## Quick start
 
-1. Prefer a virtual machine first. Attach `CastingOS-0.7-beta8-x86_64.iso` as the virtual CD. Use at least 512 MiB RAM, two virtual CPUs, standard VGA graphics when available, and a virtual Ethernet adapter.
+1. Prefer a virtual machine first. Attach `CastingOS-0.7-beta9-x86_64.iso` as the virtual CD. Use at least 512 MiB RAM, two virtual CPUs, standard VGA graphics when available, and a virtual Ethernet adapter.
 2. For a physical x86-64 PC, write the ISO as a **raw boot image** to an empty USB stick using a trusted imaging utility. This erases the selected USB stick, so back up its contents and double-check that the selected device is the USB, not your computer's drive.
 3. Boot in legacy BIOS or 64-bit UEFI mode. This privately built UEFI image is unsigned and therefore is not supported by Secure Boot. Prefer a compatible virtual machine for testing rather than changing security settings.
 4. On the Try Casting OS screen, press Enter. The live receiver defaults to KVMCast Middleman mode. Plug the receiver into an existing network with Ethernet and DHCP. A wireless sender on the same LAN can also connect. For wireless receiver setup, open Settings from the launcher (Right, Enter from Cast), then Network → Wi-Fi.

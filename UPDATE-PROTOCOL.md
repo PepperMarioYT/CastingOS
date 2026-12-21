@@ -125,3 +125,26 @@ directories of fixed filenames (or use `release_sign.py sign` with
 delete. Required target: vmlinuz, initramfs.cpio.gz, release. Optional:
 metadata.txt. Catalog rows: `<from-seq> <to-seq> <from-label> <to-label>
 <asset-basename> <size> <sha256>`, preceded by `CASTING-CATALOG 1`.
+
+
+## Catalog-bound release warnings (Beta 9 and later)
+
+The old seven-field signed catalog grammar is unchanged. Every release starting
+at Beta 9 must publish `warnings.txt` and `warnings.txt.sig` alongside its
+catalog. The first line is `CASTING-WARNINGS 1`, the second is `catalog <sha256>`
+of the exact catalog bytes, then zero or more strictly ascending
+`target-sequence|message` rows. Each sequence must occur in the catalog; one
+plain printable ASCII message of at most 110 characters per target is allowed.
+
+Maintain `updates/warnings-source.txt` in source (keep earlier rows for devices
+catching up across multiple versions). `scripts/make_warnings.py` creates the asset;
+the release job signs it in the existing casting-os-update namespace and verifies it.
+No warning row means automatic installation may proceed normally. A Beta 9+
+receiver fetches warnings from the latest planned release's fixed HTTPS assets,
+verifies signature and catalog binding, and fails closed if unavailable. A
+warning for any planned edge requires every warning to be displayed before
+the normal confirmation; automatic installation and unreviewed starts are
+rejected in the update helper itself. A/B resume freezes the signed warnings
+and approval along with the catalog. Older clients cannot see this feature;
+an older already-approved chain stops after confirming Beta 9 if more versions
+remain, then checks again using the new review mechanism.

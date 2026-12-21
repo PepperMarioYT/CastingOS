@@ -14,11 +14,12 @@ mkdir -p "$RUN"
 phase=idle;percent=0;step=0;total=0;label=;mounted=0
 status(){
     printf '%s|%s|%s|%s|%s\n%s\n' "$1" "$percent" "$step" "$total" "$label" "$2" > "$RUN/status.tmp"
+    if [ "$1" = available ]; then cat "$RUN/warning-plan" >> "$RUN/status.tmp"; fi
     mv "$RUN/status.tmp" "$RUN/status"
 }
-stop_chain(){ rm -f "$STORE/resume"; sync; }
+stop_chain(){ rm -f "$STORE/resume" "$STORE/warnings.txt" "$STORE/warnings.txt.sig" "$STORE/warnings-approved"; sync; }
 fail(){
-    if [ "${action:-}" = start ] || [ "${action:-}" = start-auto ] || [ "${action:-}" = continue ]; then stop_chain; rm -rf "$STORE/work"; fi
+    if [ "${action:-}" = start ] || [ "${action:-}" = start-auto ] || [ "${action:-}" = start-reviewed ] || [ "${action:-}" = continue ]; then stop_chain; rm -rf "$STORE/work"; fi
     status error "$*"; exit 1
 }
 cleanup(){
@@ -97,7 +98,18 @@ check_catalog(){
     total=$(wc -l < "$RUN/plan" | tr -d ' ')
     if [ "$total" = 0 ]; then status current "Casting OS is up to date."; else
         label=$(tail -1 "$RUN/plan" | cut -d' ' -f4)
-        status available "Updates available. Enter to install in order."
+        # The release asset is immutable for the catalog version; no separate
+        # raw-GitHub activation race or unsigned fallback.
+        if ! download "$ASSETS/v$label/warnings.txt" "$RUN/warnings.txt" 16384 25 ||
+           ! download "$ASSETS/v$label/warnings.txt.sig" "$RUN/warnings.txt.sig" 8192 25 ||
+           ! update_warning_plan "$RUN/catalog.txt" "$RUN/plan" "$RUN/warnings.txt" "$RUN/warning-plan"; then
+            fail "Could not verify the update warnings. Try checking again."
+        fi
+        if [ -s "$RUN/warning-plan" ]; then
+            status available "Release warnings must be reviewed before installing."
+        else
+            status available "Updates available. Enter to install in order."
+        fi
     fi
 }
 resume_plan(){
@@ -121,6 +133,15 @@ resume_plan(){
     update_catalog_plan "$STORE/catalog.txt" "$current" "$current_label" "$RUN/plan" ||
         fail "The saved update list could not be verified."
     [ "$(wc -l < "$RUN/plan" | tr -d ' ')" = "$((target-current))" ] || fail "Update chain is incomplete."
+    if ! update_warning_plan "$STORE/catalog.txt" "$RUN/plan" "$STORE/warnings.txt" "$RUN/frozen-warnings" ||
+       { [ -s "$RUN/frozen-warnings" ] && [ "$(cat "$STORE/warnings-approved" 2>/dev/null || true)" != "$(update_hash "$STORE/warnings.txt")" ]; }; then
+        # Pre-v9 chain was approved without warnings. Confirm this boot and
+        # require a fresh check before continuing, instead of bypassing review.
+        stop_chain
+        status error "Update paused. Check again to review remaining updates."
+        [ "$action" = boot-ok ] && exit 0
+        exit 1
+    fi
 }
 next_update(){
     resume_plan
@@ -180,7 +201,7 @@ case "$action" in
 check)
     if [ -e "$STORE/resume" ] || [ -e "$STORE/pending" ]; then fail "An update is already pending.";fi
     check_catalog ;;
-start|start-auto)
+start|start-auto|start-reviewed)
     [ ! -e "$STORE/resume" ] && [ ! -e "$STORE/pending" ] || { status error "An update is already pending.";exit 1; }
     if [ "$action" = start-auto ] && [ -e "$STORE/auto-blocked" ]; then status error "Automatic installation paused. Install manually to resume.";exit 1;fi
     [ -s "$RUN/plan" ] && [ -s "$RUN/catalog.txt" ] && [ -s "$RUN/catalog.txt.sig" ] || fail "Check for updates first."
@@ -188,10 +209,16 @@ start|start-auto)
     update_catalog_plan "$RUN/catalog.txt" "$current" "$current_label" "$RUN/approved" ||
         fail "The update list could not be verified."
     cmp "$RUN/approved" "$RUN/plan" || fail "Update list changed. Check again."
+    update_warning_plan "$RUN/catalog.txt" "$RUN/approved" "$RUN/warnings.txt" "$RUN/warnings-rechecked" ||
+        fail "Could not verify the update warnings."
+    cmp "$RUN/warnings-rechecked" "$RUN/warning-plan" || fail "Update warnings changed. Check again."
+    update_warning_allowed "$RUN/warnings-rechecked" "$action" || fail "Review the release warnings first."
     target=$(tail -1 "$RUN/approved" | cut -d' ' -f2)
     [ -n "$target" ] && [ "$target" -gt "$current" ] || fail "No new updates."
     update_auto_begin "$STORE" "$action" || fail "Could not prepare the update hold."
-    cp "$RUN/catalog.txt" "$RUN/catalog.txt.sig" "$STORE/"
+    cp "$RUN/catalog.txt" "$RUN/catalog.txt.sig" "$RUN/warnings.txt" "$RUN/warnings.txt.sig" "$STORE/"
+    rm -f "$STORE/warnings-approved"
+    if [ "$action" = start-reviewed ]; then update_hash "$STORE/warnings.txt" > "$STORE/warnings-approved"; fi
     printf '%s %s\n' "$current" "$target" > "$STORE/resume.tmp"
     sync;mv "$STORE/resume.tmp" "$STORE/resume";sync
     next_update ;;

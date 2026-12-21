@@ -96,3 +96,29 @@ update_prepare(){
     rm -f "$stage/.manifest" "$stage/.signature" "$stage/.operations"
     return 0
 }
+# Release warnings are a separate optional-for-legacy-client, mandatory-for-v9+
+# signed asset of the latest release. Bind them to the exact signed catalog.
+# catalog, plan, warnings file and output (label|message per planned edge).
+update_warning_plan(){
+    update_verify "$1" "$1.sig" && update_verify "$3" "$3.sig" || return 1
+    digest=$(update_hash "$1")
+    awk -v hash="$digest" -v catfile="$1" -v planfile="$2" '
+    FILENAME==catfile {if(FNR>1)labels[$2]=$4;next}
+    FILENAME==planfile {planned[$2]=1;next}
+    FNR==1 {if($0!="CASTING-WARNINGS 1")bad=1;header=1;next}
+    FNR==2 {if($0!="catalog " hash)bad=1;binding=1;next}
+    {
+        split($0,a,"|");n=a[1];msg=a[2];
+        if(n !~ /^[1-9][0-9]*$/ || !(n in labels) || n<=prev ||
+           length(msg)<1 || length(msg)>110 || msg !~ /^[ -~]+$/ ||
+           index(msg,"|") || $0!=n "|" msg || FNR>66)bad=1;
+        prev=n;
+        if(n in planned)print labels[n] "|" msg;
+    }
+    END{if(bad || !header || !binding)exit 1}
+    ' "$1" "$2" "$3" > "$4"
+}
+update_warning_allowed(){
+    # A normal manual install and idle auto-install both refuse warnings.
+    [ ! -s "$1" ] || [ "$2" = start-reviewed ]
+}
